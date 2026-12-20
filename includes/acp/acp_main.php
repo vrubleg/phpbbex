@@ -60,6 +60,13 @@ class acp_main
 				redirect(PHPBB_ROOT_PATH . 'index.php');
 			}
 
+			if (!$auth->acl_get('a_board') ||
+				(in_array($action, ['purge_cache', 'purge_sessions'], true) && (int) $user->data['user_type'] !== USER_FOUNDER))
+			{
+				http_response_code(403);
+				trigger_error($user->lang['NO_AUTH_OPERATION'] . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+
 			if (!confirm_box(true))
 			{
 				switch ($action)
@@ -200,11 +207,6 @@ class acp_main
 					break;
 
 					case 'purge_sessions':
-
-						if ((int) $user->data['user_type'] !== USER_FOUNDER)
-						{
-							trigger_error($user->lang['NO_AUTH_OPERATION'] . adm_back_link($this->u_action), E_USER_WARNING);
-						}
 
 						$tables = [CONFIRM_TABLE, SESSIONS_TABLE, SESSIONS_KEYS_TABLE];
 
