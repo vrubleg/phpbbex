@@ -293,12 +293,9 @@ function compose_pm($id, $mode, $action)
 		$check_value = 0;
 	}
 
-	if ($action == 'edit' && !$refresh && !$preview && !$submit)
+	if ($action == 'edit' && $config['pm_edit_time'] && $message_time + $config['pm_edit_time'] * 60 <= time())
 	{
-		if (!($message_time > time() - ($config['pm_edit_time'] * 60) || !$config['pm_edit_time']))
-		{
-			trigger_error('CANNOT_EDIT_MESSAGE_TIME');
-		}
+		trigger_error('CANNOT_EDIT_MESSAGE_TIME');
 	}
 
 	if ($action == 'post')
