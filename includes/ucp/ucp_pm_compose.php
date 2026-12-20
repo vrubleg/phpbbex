@@ -66,8 +66,8 @@ function compose_pm($id, $mode, $action)
 
 	$remove_u   = isset($_REQUEST['remove_u']);
 	$add_to     = isset($_REQUEST['add_to']);
-	$refresh    = isset($_POST['add_file']) || isset($_POST['update_file']) || isset($_POST['delete_file']) || $save || $load
-		|| $remove_u || $add_to;
+	$attachment_action = isset($_POST['add_file']) || isset($_POST['update_file']) || isset($_POST['delete_file']);
+	$refresh    = $attachment_action || $save || $load || $remove_u || $add_to;
 	$submit     = isset($_POST['post']) && !$refresh && !$preview;
 
 	$action     = ($delete && !$preview && !$refresh && $submit) ? 'delete' : $action;
@@ -558,10 +558,12 @@ function compose_pm($id, $mode, $action)
 
 	if ($submit || $preview || $refresh)
 	{
-		if (($submit || $preview) && !check_form_key('ucp_pm_compose'))
+		$form_key_valid = check_form_key('ucp_pm_compose');
+		if (!$form_key_valid && ($submit || $preview || $attachment_action))
 		{
 			$error[] = $user->lang['FORM_INVALID'];
 		}
+
 		$subject = utf8_normalize_nfc(request_var('subject', '', true));
 		$message_parser->message = utf8_normalize_nfc(request_var('message', '', true));
 
@@ -583,7 +585,7 @@ function compose_pm($id, $mode, $action)
 		}
 
 		// Parse Attachments - before checksum is calculated
-		if ($attachments_allowed)
+		if ($attachments_allowed && $form_key_valid)
 		{
 			$message_parser->parse_attachments('fileupload', $action, 0, $submit, $preview, $refresh, true);
 		}

@@ -37,7 +37,8 @@ $preview    = isset($_POST['preview']);
 $save       = isset($_POST['save']);
 $load       = isset($_POST['load']);
 $cancel     = (isset($_POST['cancel']) && !isset($_POST['save']));
-$refresh    = (isset($_POST['add_file']) || isset($_POST['update_file']) || isset($_POST['delete_file']) || isset($_POST['full_editor']) || isset($_POST['cancel_unglobalise']) || $save || $load);
+$attachment_action = isset($_POST['add_file']) || isset($_POST['update_file']) || isset($_POST['delete_file']);
+$refresh    = $attachment_action || isset($_POST['full_editor']) || $save || $load;
 $submit     = isset($_POST['post']) && !$refresh && !$preview;
 
 $error = $post_data = [];
@@ -631,6 +632,12 @@ if ($load && ($mode == 'reply' || $mode == 'quote' || $mode == 'post') && $post_
 
 if ($submit || $preview || $refresh)
 {
+	$form_key_valid = check_form_key('posting');
+	if (!$form_key_valid && ($submit || $preview || $attachment_action))
+	{
+		$error[] = $user->lang['FORM_INVALID'];
+	}
+
 	$post_data['topic_cur_post_id'] = request_var('topic_cur_post_id', 0);
 	$post_data['post_subject']      = utf8_normalize_nfc(request_var('subject', '', true));
 	$message_parser->message        = utf8_normalize_nfc(request_var('message', '', true));
@@ -681,7 +688,7 @@ if ($submit || $preview || $refresh)
 	// Delete Poll
 	if ($poll_delete && $mode == 'edit' && $post_id == $post_data['topic_first_post_id'] && sizeof($post_data['poll_options']) && $auth->acl_get('f_poll', $forum_id))
 	{
-		if ($submit && check_form_key('posting'))
+		if ($submit && $form_key_valid)
 		{
 			$sql = 'DELETE FROM ' . POLL_OPTIONS_TABLE . "
 				WHERE topic_id = {$topic_id}";
@@ -736,7 +743,7 @@ if ($submit || $preview || $refresh)
 	}
 
 	// Apply attachment changes before calculating the new message hash.
-	if ($attachments_allowed)
+	if ($attachments_allowed && $form_key_valid)
 	{
 		$message_parser->parse_attachments('fileupload', $mode, $forum_id, $submit, $preview, $refresh);
 	}
@@ -867,12 +874,6 @@ if ($submit || $preview || $refresh)
 		{
 			$error[] = $vc_response;
 		}
-	}
-
-	// check form
-	if (($submit || $preview) && !check_form_key('posting'))
-	{
-		$error[] = $user->lang['FORM_INVALID'];
 	}
 
 	// Parse subject
