@@ -69,37 +69,30 @@ class acp_inactive
 				case 'activate':
 				case 'delete':
 
-					$sql = 'SELECT user_id, username
-						FROM ' . USERS_TABLE . '
-						WHERE ' . $db->sql_in_set('user_id', $mark);
-					$result = $db->sql_query($sql);
-
-					$user_affected = [];
-					while ($row = $db->sql_fetchrow($result))
+					if ($action == 'delete' && !$auth->acl_get('a_userdel'))
 					{
-						$user_affected[$row['user_id']] = $row['username'];
+						trigger_error($user->lang['NO_AUTH_OPERATION'] . adm_back_link($this->u_action), E_USER_WARNING);
 					}
+
+					$sql = 'SELECT user_id, username, user_email, user_lang_code
+						FROM ' . USERS_TABLE . '
+						WHERE ' . $db->sql_in_set('user_id', $mark) . '
+							AND user_type = ' . USER_INACTIVE;
+					$result = $db->sql_query($sql);
+					$inactive_users = $db->sql_fetchrowset($result);
 					$db->sql_freeresult($result);
 
+					if (!$inactive_users)
+					{
+						trigger_error($user->lang['NO_INACTIVE_USERS'] . adm_back_link($this->u_action), E_USER_WARNING);
+					}
+
+					$user_ids = array_column($inactive_users, 'user_id');
 					if ($action == 'activate')
 					{
-						// Get those 'being activated'...
-						$sql = 'SELECT user_id, username' . (($config['require_activation'] == USER_ACTIVATION_ADMIN) ? ', user_email, user_lang_code' : '') . '
-							FROM ' . USERS_TABLE . '
-							WHERE ' . $db->sql_in_set('user_id', $mark) . '
-								AND user_type = ' . USER_INACTIVE;
-						$result = $db->sql_query($sql);
+						user_active_flip('activate', $user_ids);
 
-						$inactive_users = [];
-						while ($row = $db->sql_fetchrow($result))
-						{
-							$inactive_users[] = $row;
-						}
-						$db->sql_freeresult($result);
-
-						user_active_flip('activate', $mark);
-
-						if ($config['require_activation'] == USER_ACTIVATION_ADMIN && !empty($inactive_users))
+						if ($config['require_activation'] == USER_ACTIVATION_ADMIN)
 						{
 							require_once(PHPBB_ROOT_PATH . 'includes/functions_messenger.php');
 
@@ -123,16 +116,12 @@ class acp_inactive
 							$messenger->save_queue();
 						}
 
-						if (!empty($inactive_users))
+						foreach ($inactive_users as $row)
 						{
-							foreach ($inactive_users as $row)
-							{
-								add_log('admin', 'LOG_USER_ACTIVE', $row['username']);
-								add_log('user', $row['user_id'], 'LOG_USER_ACTIVE_USER');
-							}
+							add_log('admin', 'LOG_USER_ACTIVE', $row['username']);
+							add_log('user', $row['user_id'], 'LOG_USER_ACTIVE_USER');
 						}
 
-						// For activate we really need to redirect, else a refresh can result in users being deactivated again
 						$u_action = $this->u_action . "&amp;{$u_sort_param}&amp;start={$start}";
 						$u_action .= ($per_page != $config['topics_per_page']) ? "&amp;users_per_page={$per_page}" : '';
 
@@ -142,24 +131,19 @@ class acp_inactive
 					{
 						if (confirm_box(true))
 						{
-							if (!$auth->acl_get('a_userdel'))
+							foreach ($inactive_users as $row)
 							{
-								trigger_error($user->lang['NO_AUTH_OPERATION'] . adm_back_link($this->u_action), E_USER_WARNING);
+								user_delete('retain', $row['user_id'], $row['username']);
 							}
 
-							foreach ($mark as $user_id)
-							{
-								user_delete('retain', $user_id, $user_affected[$user_id]);
-							}
-
-							add_log('admin', 'LOG_INACTIVE_' . strtoupper($action), implode(', ', $user_affected));
+							add_log('admin', 'LOG_INACTIVE_DELETE', implode(', ', array_column($inactive_users, 'username')));
 						}
 						else
 						{
 							$s_hidden_fields = [
 								'mode'          => $mode,
 								'action'        => $action,
-								'mark'          => $mark,
+								'mark'          => $user_ids,
 								'submit'        => 1,
 								'start'         => $start,
 							];
@@ -178,6 +162,7 @@ class acp_inactive
 					$sql = 'SELECT user_id, username, user_email, user_lang_code, user_jabber, user_notify_type, user_regdate, user_actkey
 						FROM ' . USERS_TABLE . '
 						WHERE ' . $db->sql_in_set('user_id', $mark) . '
+							AND user_type = ' . USER_INACTIVE . '
 							AND user_inactive_reason';
 
 					$sql .= ($config['require_activation'] == USER_ACTIVATION_ADMIN) ? ' = ' . INACTIVE_REMIND : ' <> ' . INACTIVE_MANUAL;
@@ -271,7 +256,11 @@ class acp_inactive
 			]);
 		}
 
-		$option_ary = ['activate' => 'ACTIVATE', 'delete' => 'DELETE'];
+		$option_ary = ['activate' => 'ACTIVATE'];
+		if ($auth->acl_get('a_userdel'))
+		{
+			$option_ary['delete'] = 'DELETE';
+		}
 		if ($config['email_enable'])
 		{
 			$option_ary += ['remind' => 'REMIND'];
