@@ -937,6 +937,8 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . "
 					SET attach_comment = '" . $db->sql_escape($attach_row['attach_comment']) . "'
 					WHERE attach_id = " . (int) $attach_row['attach_id'] . '
+						AND post_msg_id = ' . (int) $data['msg_id'] . '
+						AND in_message = 1
 						AND is_orphan = 0';
 				$db->sql_query($sql);
 			}
@@ -961,6 +963,7 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 
 				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $attach_sql) . '
 					WHERE attach_id = ' . $attach_row['attach_id'] . '
+						AND in_message = 1
 						AND is_orphan = 1
 						AND poster_id = ' . $user->data['user_id'];
 				$db->sql_query($sql);

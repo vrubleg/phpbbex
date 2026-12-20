@@ -380,7 +380,8 @@ function compose_pm($id, $mode, $action)
 	$attachments_allowed = PHP_FILE_UPLOADS && $config['allow_pm_attach'] && $auth->acl_get('u_pm_attach');
 	if ($attachments_allowed)
 	{
-		$message_parser->get_submitted_attachment_data();
+		$attachment_msg_id = ($action == 'edit') ? $msg_id : 0;
+		$message_parser->get_submitted_attachment_data($user->data['user_id'], $attachment_msg_id, true);
 	}
 
 	// Preserve existing attachments when the editor cannot manage them.
@@ -584,7 +585,7 @@ function compose_pm($id, $mode, $action)
 		// Parse Attachments - before checksum is calculated
 		if ($attachments_allowed && $form_key_valid)
 		{
-			$message_parser->parse_attachments('fileupload', $action, 0, $submit, $preview, $refresh, true);
+			$message_parser->parse_attachments('fileupload', $attachment_msg_id, 0, $submit, $preview, $refresh, true);
 		}
 
 		if (sizeof($message_parser->warn_msg) && !($remove_u || $add_to))

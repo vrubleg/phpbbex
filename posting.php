@@ -385,7 +385,8 @@ unset($uninit);
 $attachments_allowed = PHP_FILE_UPLOADS && $config['allow_attachments'] && $auth->acl_get('u_attach') && $auth->acl_get('f_attach', $forum_id);
 if ($attachments_allowed)
 {
-	$message_parser->get_submitted_attachment_data($post_data['poster_id']);
+	$attachment_post_id = ($mode == 'edit') ? $post_id : 0;
+	$message_parser->get_submitted_attachment_data($post_data['poster_id'], $attachment_post_id);
 }
 
 // Preserve existing attachments when the editor cannot manage them.
@@ -745,7 +746,7 @@ if ($submit || $preview || $refresh)
 	// Apply attachment changes before calculating the new message hash.
 	if ($attachments_allowed && $form_key_valid)
 	{
-		$message_parser->parse_attachments('fileupload', $mode, $forum_id, $submit, $preview, $refresh);
+		$message_parser->parse_attachments('fileupload', $attachment_post_id, $forum_id, $submit, $preview, $refresh);
 	}
 
 	$new_message_hash = md5($message_parser->message);

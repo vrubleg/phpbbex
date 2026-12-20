@@ -44,8 +44,9 @@ else
 	$do_merge = $do_merge && ($current_time - $merge_post_data['topic_last_post_time']) < intval($config['merge_interval']) * 3600;
 	$do_merge = $do_merge && $user->data['browser_id'] == $merge_post_data['poster_browser_id'];
 }
+$do_merge = $do_merge && !$message_parser->attachment_limit_exceeded($forum_id, $merge_post_id);
 
-if (!$do_merge) return;
+if (!$do_merge) { return; }
 
 // Do merging
 $message_parser = new parse_message();
@@ -135,6 +136,7 @@ if (!empty($data['attachment_data']))
 		$sql = 'SELECT attach_id, filesize, physical_filename
 			FROM ' . ATTACHMENTS_TABLE . '
 			WHERE ' . $db->sql_in_set('attach_id', array_keys($orphan_rows)) . '
+				AND in_message = 0
 				AND is_orphan = 1
 				AND poster_id = ' . $user->data['user_id'];
 		$result = $db->sql_query($sql);
@@ -160,6 +162,8 @@ if (!empty($data['attachment_data']))
 			$sql = 'UPDATE ' . ATTACHMENTS_TABLE . "
 				SET attach_comment = '" . $db->sql_escape($attach_row['attach_comment']) . "'
 				WHERE attach_id = " . (int) $attach_row['attach_id'] . '
+					AND post_msg_id = ' . (int) $merge_post_id . '
+					AND in_message = 0
 					AND is_orphan = 0';
 			$db->sql_query($sql);
 		}
@@ -184,6 +188,7 @@ if (!empty($data['attachment_data']))
 
 			$sql = 'UPDATE ' . ATTACHMENTS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $attach_sql) . '
 				WHERE attach_id = ' . $attach_row['attach_id'] . '
+					AND in_message = 0
 					AND is_orphan = 1
 					AND poster_id = ' . $user->data['user_id'];
 			$db->sql_query($sql);
