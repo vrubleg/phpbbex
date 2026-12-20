@@ -178,31 +178,26 @@ class acp_modules
 
 					[$module_basename, $module_mode] = explode('::', $quick_install);
 
-					// Check if module name and mode exist...
-					$fileinfo = $this->get_module_infos($module_basename);
-					$fileinfo = $fileinfo[$module_basename];
+					$mode_info = $this->get_module_mode_info($module_basename, $module_mode);
 
-					if (isset($fileinfo['modes'][$module_mode]))
+					$module_data = [
+						'module_basename'   => $module_basename,
+						'module_enabled'    => 0,
+						'module_display'    => $mode_info['display'] ?? 1,
+						'parent_id'         => $this->parent_id,
+						'module_class'      => $this->module_class,
+						'module_langname'   => $mode_info['title'],
+						'module_mode'       => $module_mode,
+						'module_auth'       => $mode_info['auth'],
+					];
+
+					$errors = $this->update_module_data($module_data);
+
+					if (!sizeof($errors))
 					{
-						$module_data = [
-							'module_basename'   => $module_basename,
-							'module_enabled'    => 0,
-							'module_display'    => $fileinfo['modes'][$module_mode]['display'] ?? 1,
-							'parent_id'         => $this->parent_id,
-							'module_class'      => $this->module_class,
-							'module_langname'   => $fileinfo['modes'][$module_mode]['title'],
-							'module_mode'       => $module_mode,
-							'module_auth'       => $fileinfo['modes'][$module_mode]['auth'],
-						];
+						$this->remove_cache_file();
 
-						$errors = $this->update_module_data($module_data);
-
-						if (!sizeof($errors))
-						{
-							$this->remove_cache_file();
-
-							trigger_error($user->lang['MODULE_ADDED'] . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id));
-						}
+						trigger_error($user->lang['MODULE_ADDED'] . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id));
 					}
 				}
 				else
@@ -270,17 +265,15 @@ class acp_modules
 						$module_data['module_basename'] = $module_data['module_mode'] = $module_data['module_auth'] = '';
 						$module_data['module_display'] = 1;
 					}
+					else
+					{
+						$mode_info = $this->get_module_mode_info($module_data['module_basename'], $module_data['module_mode']);
+						$module_data['module_auth'] = $mode_info['auth'];
+					}
 
 					if ($action == 'edit')
 					{
 						$module_data['module_id'] = $module_id;
-					}
-
-					// Adjust auth row
-					if ($module_data['module_basename'] && $module_data['module_mode'])
-					{
-						$fileinfo = $this->get_module_infos($module_data['module_basename']);
-						$module_data['module_auth'] = $fileinfo[$module_data['module_basename']]['modes'][$module_data['module_mode']]['auth'];
 					}
 
 					$errors = $this->update_module_data($module_data);
@@ -520,6 +513,23 @@ class acp_modules
 		return $row;
 	}
 
+	private function get_module_mode_info($module_basename, $module_mode)
+	{
+		global $user;
+
+		if ($module_basename !== '' && $module_mode !== '')
+		{
+			$fileinfo = $this->get_module_infos($module_basename);
+			$mode_info = $fileinfo[$module_basename]['modes'][$module_mode] ?? null;
+			if (isset($mode_info['auth']))
+			{
+				return $mode_info;
+			}
+		}
+
+		trigger_error($user->lang['NO_MODULE'] . adm_back_link($this->u_action . '&amp;parent_id=' . $this->parent_id), E_USER_WARNING);
+	}
+
 	/**
 	* Get available module information from module files
 	*/
@@ -564,7 +574,12 @@ class acp_modules
 		else
 		{
 			$filename = $module_class . '_' . basename($module);
-			$class = $module_class . '_' . basename($module) . '_info';
+			$class = $filename . '_info';
+
+			if (!is_file($directory . $filename . '.php'))
+			{
+				return $fileinfo;
+			}
 
 			require_once($directory . $filename . '.php');
 
