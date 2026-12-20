@@ -381,11 +381,14 @@ foreach ($uninit as $var_name => $default_value)
 }
 unset($uninit);
 
-// Always check if the submitted attachment data is valid and belongs to the user.
-// Further down (especially in submit_post()) we do not check this again.
-$message_parser->get_submitted_attachment_data($post_data['poster_id']);
+$attachments_allowed = PHP_FILE_UPLOADS && $config['allow_attachments'] && $auth->acl_get('u_attach') && $auth->acl_get('f_attach', $forum_id);
+if ($attachments_allowed)
+{
+	$message_parser->get_submitted_attachment_data($post_data['poster_id']);
+}
 
-if ($post_data['post_attachment'] && !$submit && !$refresh && !$preview && $mode == 'edit')
+// Preserve existing attachments when the editor cannot manage them.
+if ($post_data['post_attachment'] && $mode == 'edit' && (!$attachments_allowed || (!$submit && !$refresh && !$preview)))
 {
 	// Do not change to SELECT *
 	$sql = 'SELECT attach_id, is_orphan, attach_comment, real_filename
@@ -733,7 +736,10 @@ if ($submit || $preview || $refresh)
 	}
 
 	// Apply attachment changes before calculating the new message hash.
-	$message_parser->parse_attachments('fileupload', $mode, $forum_id, $submit, $preview, $refresh);
+	if ($attachments_allowed)
+	{
+		$message_parser->parse_attachments('fileupload', $mode, $forum_id, $submit, $preview, $refresh);
+	}
 
 	$new_message_hash = md5($message_parser->message);
 	$new_subject_hash = md5($post_data['post_subject']);
@@ -1248,7 +1254,7 @@ if ($mode == 'quote' && !$submit && !$preview && !$refresh)
 	}
 }
 
-$attachment_data = $message_parser->attachment_data;
+$attachment_data = $attachments_allowed ? $message_parser->attachment_data : [];
 $filename_data = $message_parser->filename_data;
 $post_data['post_text'] = $message_parser->message;
 
@@ -1363,7 +1369,6 @@ if (isset($captcha) && $captcha->is_solved() !== false)
 	$s_hidden_fields .= build_hidden_fields($captcha->get_hidden_fields());
 }
 
-$form_enctype = (!PHP_FILE_UPLOADS || !$config['allow_attachments'] || !$auth->acl_get('u_attach') || !$auth->acl_get('f_attach', $forum_id)) ? '' : ' enctype="multipart/form-data"';
 add_form_key('posting');
 
 $s_do_merge_allowed = $user->data['is_registered'] && ($mode == 'reply' || $mode == 'quote') && $post_data['topic_last_poster_id'] == $user->data['user_id'] && ($auth->acl_get('f_noapprove', $forum_id) || $auth->acl_get('m_approve', $forum_id));
@@ -1422,7 +1427,7 @@ $template->assign_vars([
 	'S_TYPE_TOGGLE'             => $topic_type_toggle,
 	'S_SAVE_ALLOWED'            => (($auth->acl_get('f_post', $forum_id) || $auth->acl_get('f_reply', $forum_id)) && $user->data['is_registered'] && $mode != 'edit'),
 	'S_HAS_DRAFTS'              => (($auth->acl_get('f_post', $forum_id) || $auth->acl_get('f_reply', $forum_id)) && $user->data['is_registered'] && $post_data['has_drafts']),
-	'S_FORM_ENCTYPE'            => $form_enctype,
+	'S_FORM_ENCTYPE'            => $attachments_allowed ? ' enctype="multipart/form-data"' : '',
 
 	'S_FIRST_POST_SHOW_ALLOWED' => $user->data['is_registered'] && ($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_post_id'])),
 	'S_FIRST_POST_SHOW_CHECKED' => ($first_post_show_checked) ? ' checked="checked"' : '',
@@ -1468,11 +1473,8 @@ if (($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_
 	]);
 }
 
-// Show attachment box for adding attachments if true
-$allowed = ($auth->acl_get('f_attach', $forum_id) && $auth->acl_get('u_attach') && $config['allow_attachments'] && $form_enctype);
-
 // Attachment entry
-posting_gen_attachment_entry($attachment_data, $filename_data, $allowed);
+posting_gen_attachment_entry($attachment_data, $filename_data, $attachments_allowed);
 
 // Output page ...
 page_header($page_title, false);

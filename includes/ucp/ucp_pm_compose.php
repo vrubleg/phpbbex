@@ -380,11 +380,14 @@ function compose_pm($id, $mode, $action)
 		$error[] = $user->lang('TOO_MANY_RECIPIENTS', $max_recipients);
 	}
 
-	// Always check if the submitted attachment data is valid and belongs to the user.
-	// Further down (especially in submit_post()) we do not check this again.
-	$message_parser->get_submitted_attachment_data();
+	$attachments_allowed = PHP_FILE_UPLOADS && $config['allow_pm_attach'] && $auth->acl_get('u_pm_attach');
+	if ($attachments_allowed)
+	{
+		$message_parser->get_submitted_attachment_data();
+	}
 
-	if ($message_attachment && !$submit && !$refresh && !$preview && $action == 'edit')
+	// Preserve existing attachments when the editor cannot manage them.
+	if ($message_attachment && $action == 'edit' && (!$attachments_allowed || (!$submit && !$refresh && !$preview)))
 	{
 		// Do not change to SELECT *
 		$sql = 'SELECT attach_id, is_orphan, attach_comment, real_filename
@@ -580,7 +583,10 @@ function compose_pm($id, $mode, $action)
 		}
 
 		// Parse Attachments - before checksum is calculated
-		$message_parser->parse_attachments('fileupload', $action, 0, $submit, $preview, $refresh, true);
+		if ($attachments_allowed)
+		{
+			$message_parser->parse_attachments('fileupload', $action, 0, $submit, $preview, $refresh, true);
+		}
 
 		if (sizeof($message_parser->warn_msg) && !($remove_u || $add_to))
 		{
@@ -760,7 +766,7 @@ function compose_pm($id, $mode, $action)
 		$message_subject = ((!preg_match('/^Re:/', $message_subject)) ? 'Re: ' : '') . censor_text($message_subject);
 	}
 
-	$attachment_data = $message_parser->attachment_data;
+	$attachment_data = $attachments_allowed ? $message_parser->attachment_data : [];
 	$filename_data = $message_parser->filename_data;
 	$message_text = $message_parser->message;
 
@@ -855,8 +861,6 @@ function compose_pm($id, $mode, $action)
 	$s_hidden_fields = (isset($check_value)) ? '<input type="hidden" name="status_switch" value="' . $check_value . '">' : '';
 	$s_hidden_fields .= ($load_draft_id || $loaded_draft_id) ? '<input type="hidden" name="loaded_draft_id" value="' . (($loaded_draft_id) ? $loaded_draft_id : $load_draft_id) . '">' : '';
 
-	$form_enctype = (!PHP_FILE_UPLOADS || !$config['allow_pm_attach'] || !$auth->acl_get('u_pm_attach')) ? '' : ' enctype="multipart/form-data"';
-
 	$allowed_extension_sizes = get_allowed_extension_sizes(false);
 
 	// Start assigning vars for main posting page ...
@@ -892,7 +896,7 @@ function compose_pm($id, $mode, $action)
 		'S_MAGIC_URL_CHECKED'   => ($urls_checked) ? ' checked="checked"' : '',
 		'S_SAVE_ALLOWED'        => ($auth->acl_get('u_sendpm') && $action != 'edit'),
 		'S_HAS_DRAFTS'          => ($auth->acl_get('u_sendpm') && $has_drafts),
-		'S_FORM_ENCTYPE'        => $form_enctype,
+		'S_FORM_ENCTYPE'        => $attachments_allowed ? ' enctype="multipart/form-data"' : '',
 
 		'S_BBCODE_IMG'          => $img_status,
 		'S_BBCODE_FLASH'        => $flash_status,
@@ -911,11 +915,8 @@ function compose_pm($id, $mode, $action)
 	// Build custom bbcodes array
 	display_custom_bbcodes();
 
-	// Show attachment box for adding attachments if true
-	$allowed = ($auth->acl_get('u_pm_attach') && $config['allow_pm_attach'] && $form_enctype);
-
 	// Attachment entry
-	posting_gen_attachment_entry($attachment_data, $filename_data, $allowed);
+	posting_gen_attachment_entry($attachment_data, $filename_data, $attachments_allowed);
 
 	// Message History
 	if ($action == 'reply' || $action == 'quote')
