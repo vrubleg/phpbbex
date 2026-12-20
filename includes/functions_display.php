@@ -1327,25 +1327,24 @@ function get_user_rank($user_rank, $user_posts, &$rank_title, &$rank_img, &$rank
 	if (!empty($user_rank) && isset($ranks['special'][$user_rank]))
 	{
 		$rank = $ranks['special'][$user_rank];
-		$rank_title = (!$rank['rank_hide_title']) ? $rank['rank_title'] : '';
-		$rank_img = (!empty($rank['rank_image'])) ? '<img src="' . PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . $rank['rank_image'] . '" alt="' . $rank['rank_title'] . '" title="' . $rank['rank_title'] . '">' : '';
-		$rank_img_src = (!empty($rank['rank_image'])) ? PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . $rank['rank_image'] : '';
 	}
-	else if ($user_posts !== false)
+	else if ($user_posts !== false && !empty($ranks['normal']))
 	{
-		if (!empty($ranks['normal']))
+		foreach ($ranks['normal'] as $normal_rank)
 		{
-			foreach ($ranks['normal'] as $rank)
+			if ($user_posts >= $normal_rank['rank_min'])
 			{
-				if ($user_posts >= $rank['rank_min'])
-				{
-					$rank_title = (!$rank['rank_hide_title']) ? $rank['rank_title'] : '';
-					$rank_img = (!empty($rank['rank_image'])) ? '<img src="' . PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . $rank['rank_image'] . '" alt="' . $rank['rank_title'] . '" title="' . $rank['rank_title'] . '">' : '';
-					$rank_img_src = (!empty($rank['rank_image'])) ? PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . $rank['rank_image'] : '';
-					break;
-				}
+				$rank = $normal_rank;
+				break;
 			}
 		}
+	}
+
+	if (isset($rank))
+	{
+		$rank_title = (!$rank['rank_hide_title']) ? $rank['rank_title'] : '';
+		$rank_img_src = (!empty($rank['rank_image'])) ? PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . htmlspecialchars($rank['rank_image']) : '';
+		$rank_img = ($rank_img_src) ? '<img src="' . $rank_img_src . '" alt="' . $rank['rank_title'] . '" title="' . $rank['rank_title'] . '">' : '';
 	}
 }
 
