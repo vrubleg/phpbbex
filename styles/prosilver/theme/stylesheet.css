@@ -1428,14 +1428,6 @@ ul.topiclist dd.info
 	width: 30%;
 }
 
-ul.topiclist dd.option
-{
-	width: 15%;
-	line-height: 200%;
-	text-align: center;
-	font-size: 1.1em;
-}
-
 ul.topiclist dd.lastpost,
 ul.topiclist dd.info,
 ul.topiclist dd.time,

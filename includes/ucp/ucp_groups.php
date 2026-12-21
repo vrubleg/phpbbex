@@ -19,7 +19,7 @@ class ucp_groups
 
 	function main($id, $mode)
 	{
-		global $db, $user, $auth, $cache, $template, $config;
+		global $db, $user, $auth, $template, $config;
 
 		$user->add_lang('groups');
 
@@ -27,8 +27,6 @@ class ucp_groups
 
 		$mark_ary   = request_var('mark', [0]);
 		$submit     = !empty($_POST['submit']);
-		$delete     = !empty($_POST['delete']);
-		$error = $data = [];
 
 		switch ($mode)
 		{
@@ -403,8 +401,6 @@ class ucp_groups
 				$action     = (isset($_POST['addusers'])) ? 'addusers' : request_var('action', '');
 				$group_id   = request_var('g', 0);
 
-				require_once(PHPBB_ROOT_PATH . 'includes/functions_display.php');
-
 				add_form_key('ucp_groups');
 
 				if ($group_id)
@@ -426,196 +422,10 @@ class ucp_groups
 					{
 						trigger_error($user->lang['NOT_ALLOWED_MANAGE_GROUP'] . $return_page, E_USER_WARNING);
 					}
-
-					$group_name = $group_row['group_name'];
-					$group_type = $group_row['group_type'];
-
-					$template->assign_vars([
-						'GROUP_NAME'            => ($group_type == GROUP_SPECIAL) ? $user->lang['G_' . $group_name] : $group_name,
-						'GROUP_INTERNAL_NAME'   => $group_name,
-						'GROUP_COLOUR'          => $group_row['group_colour'] ?? '',
-						'GROUP_DESC_DISP'       => generate_text_for_display($group_row['group_desc'], $group_row['group_desc_uid'], $group_row['group_desc_bitfield'], $group_row['group_desc_options']),
-						'GROUP_TYPE'            => $group_row['group_type'],
-					]);
 				}
 
 				switch ($action)
 				{
-					case 'edit':
-
-						if (!$group_id)
-						{
-							trigger_error($user->lang['NO_GROUP'] . $return_page);
-						}
-
-						if (!($row = group_memberships($group_id, $user->data['user_id'])))
-						{
-							trigger_error($user->lang['NOT_MEMBER_OF_GROUP'] . $return_page);
-						}
-						$row = current($row);
-
-						if (!$row['group_leader'])
-						{
-							trigger_error($user->lang['NOT_LEADER_OF_GROUP'] . $return_page);
-						}
-
-						$user->add_lang(['acp/groups', 'acp/common']);
-
-						$data = $submit_ary = [];
-
-						$update = isset($_POST['update']);
-
-						$error = [];
-
-						// Did we submit?
-						if ($update)
-						{
-							if ($group_type != GROUP_SPECIAL)
-							{
-								$group_name = utf8_normalize_nfc(request_var('group_name', '', true));
-								$group_type = request_var('group_type', GROUP_FREE);
-
-								if ($group_type == GROUP_SPECIAL)
-								{
-									$error[] = $user->lang['GROUP_ERR_TYPE'];
-									$group_type = $group_row['group_type'];
-								}
-							}
-
-							$group_desc = utf8_normalize_nfc(request_var('group_desc', '', true));
-
-							$allow_desc_bbcode  = request_var('desc_parse_bbcode', false);
-							$allow_desc_urls    = request_var('desc_parse_urls', false);
-							$allow_desc_smilies = request_var('desc_parse_smilies', false);
-
-							$submit_ary = [
-								'colour'        => request_var('group_colour', ''),
-								'rank'          => request_var('group_rank', 0),
-							];
-
-							if (!check_form_key('ucp_groups'))
-							{
-								$error[] = $user->lang['FORM_INVALID'];
-							}
-
-							// Validate submitted colour value
-							if ($colour_error = validate_data($submit_ary, ['colour'    => ['hex_colour', true]]))
-							{
-								// Replace "error" string with its real, localised form
-								$error = array_merge($error, $colour_error);
-							}
-
-							if (!sizeof($error))
-							{
-								// Only set the rank, colour, etc. if it's changed or if we're adding a new
-								// group. This prevents existing group members being updated if no changes
-								// were made.
-
-								$group_attributes = [];
-								$test_variables = [
-									'colour'        => 'string',
-									'rank'          => 'int',
-									'legend'        => 'int',
-								];
-
-								foreach ($test_variables as $test => $type)
-								{
-									if (isset($submit_ary[$test]) && ($action == 'add' || $group_row['group_' . $test] != $submit_ary[$test]))
-									{
-										settype($submit_ary[$test], $type);
-										$group_attributes['group_' . $test] = $group_row['group_' . $test] = $submit_ary[$test];
-									}
-								}
-
-								if (!($error = group_create($group_id, $group_type, $group_name, $group_desc, $group_attributes, $allow_desc_bbcode, $allow_desc_urls, $allow_desc_smilies)))
-								{
-									$cache->destroy('sql', GROUPS_TABLE);
-
-									$message = ($action == 'edit') ? 'GROUP_UPDATED' : 'GROUP_CREATED';
-									trigger_error($user->lang[$message] . $return_page);
-								}
-							}
-
-							if (sizeof($error))
-							{
-								$error = array_map([&$user, 'lang'], $error);
-								$group_rank = $submit_ary['rank'];
-
-								$group_desc_data = [
-									'text'          => $group_desc,
-									'allow_bbcode'  => $allow_desc_bbcode,
-									'allow_smilies' => $allow_desc_smilies,
-									'allow_urls'    => $allow_desc_urls
-								];
-							}
-						}
-						else if (!$group_id)
-						{
-							$group_name = utf8_normalize_nfc(request_var('group_name', '', true));
-							$group_desc_data = [
-								'text'          => '',
-								'allow_bbcode'  => true,
-								'allow_smilies' => true,
-								'allow_urls'    => true
-							];
-							$group_rank = 0;
-							$group_type = GROUP_OPEN;
-						}
-						else
-						{
-							$group_desc_data = generate_text_for_edit($group_row['group_desc'], $group_row['group_desc_uid'], $group_row['group_desc_options']);
-							$group_rank = $group_row['group_rank'];
-						}
-
-						$sql = 'SELECT *
-							FROM ' . RANKS_TABLE . '
-							WHERE rank_special = 1
-							ORDER BY rank_title';
-						$result = $db->sql_query($sql);
-
-						$rank_options = '<option value="0"' . ((!$group_rank) ? ' selected="selected"' : '') . '>' . $user->lang['USER_DEFAULT'] . '</option>';
-						while ($row = $db->sql_fetchrow($result))
-						{
-							$selected = ($group_rank && $row['rank_id'] == $group_rank) ? ' selected="selected"' : '';
-							$rank_options .= '<option value="' . $row['rank_id'] . '"' . $selected . '>' . $row['rank_title'] . '</option>';
-						}
-						$db->sql_freeresult($result);
-
-						$type_free      = ($group_type == GROUP_FREE) ? ' checked="checked"' : '';
-						$type_open      = ($group_type == GROUP_OPEN) ? ' checked="checked"' : '';
-						$type_closed    = ($group_type == GROUP_CLOSED) ? ' checked="checked"' : '';
-						$type_hidden    = ($group_type == GROUP_HIDDEN) ? ' checked="checked"' : '';
-
-						$template->assign_vars([
-							'S_EDIT'            => true,
-							'S_INCLUDE_SWATCH'  => true,
-							'S_ERROR'           => (sizeof($error) > 0),
-							'S_SPECIAL_GROUP'   => ($group_type == GROUP_SPECIAL),
-
-							'ERROR_MSG'             => (sizeof($error)) ? implode('<br>', $error) : '',
-							'GROUP_DESC'            => $group_desc_data['text'],
-							'S_DESC_BBCODE_CHECKED' => $group_desc_data['allow_bbcode'],
-							'S_DESC_URLS_CHECKED'   => $group_desc_data['allow_urls'],
-							'S_DESC_SMILIES_CHECKED'=> $group_desc_data['allow_smilies'],
-
-							'S_RANK_OPTIONS'        => $rank_options,
-
-							'GROUP_TYPE_FREE'       => GROUP_FREE,
-							'GROUP_TYPE_OPEN'       => GROUP_OPEN,
-							'GROUP_TYPE_CLOSED'     => GROUP_CLOSED,
-							'GROUP_TYPE_HIDDEN'     => GROUP_HIDDEN,
-
-							'GROUP_FREE'        => $type_free,
-							'GROUP_OPEN'        => $type_open,
-							'GROUP_CLOSED'      => $type_closed,
-							'GROUP_HIDDEN'      => $type_hidden,
-
-							'U_SWATCH'          => append_sid(PHPBB_ROOT_PATH . 'adm/swatch.php', 'form=ucp&amp;name=group_colour'),
-							'S_UCP_ACTION'      => $this->u_action . "&amp;action={$action}&amp;g={$group_id}",
-						]);
-
-					break;
-
 					case 'list':
 
 						if (!$group_id)
@@ -725,6 +535,8 @@ class ucp_groups
 						}
 
 						$template->assign_vars([
+							'GROUP_NAME'        => ($group_row['group_type'] == GROUP_SPECIAL) ? $user->lang['G_' . $group_row['group_name']] : $group_row['group_name'],
+							'GROUP_COLOUR'      => $group_row['group_colour'],
 							'S_LIST'            => true,
 							'S_ACTION_OPTIONS'  => $s_action_options,
 							'S_ON_PAGE'         => on_page($total_members, $config['topics_per_page'], $start),
@@ -970,13 +782,9 @@ class ucp_groups
 							$template->assign_block_vars('leader', [
 								'GROUP_NAME'    => ($value['group_type'] == GROUP_SPECIAL) ? $user->lang['G_' . $value['group_name']] : $value['group_name'],
 								'GROUP_DESC'    => generate_text_for_display($value['group_desc'], $value['group_desc_uid'], $value['group_desc_bitfield'], $value['group_desc_options']),
-								'GROUP_TYPE'    => $value['group_type'],
-								'GROUP_ID'      => $value['group_id'],
 								'GROUP_COLOUR'  => $value['group_colour'],
-
-								'U_LIST'    => $this->u_action . "&amp;action=list&amp;g={$value['group_id']}",
-								'U_EDIT'    => $this->u_action . "&amp;action=edit&amp;g={$value['group_id']}"]
-							);
+								'U_LIST'        => $this->u_action . "&amp;action=list&amp;g={$value['group_id']}",
+							]);
 						}
 						$db->sql_freeresult($result);
 
