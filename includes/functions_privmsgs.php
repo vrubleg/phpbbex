@@ -697,7 +697,7 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 {
 	global $db, $auth, $config, $template, $user;
 
-	if (!in_array($mode, ['post', 'reply', 'quote', 'quotepost', 'edit'], true))
+	if (!in_array($mode, ['post', 'reply', 'edit'], true))
 	{
 		return false;
 	}
@@ -766,7 +766,6 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 	switch ($mode)
 	{
 		case 'reply':
-		case 'quote':
 			$root_level = $data['reply_from_root_level'] ?: $data['reply_from_msg_id'];
 
 			// Set message_replied switch for this user
@@ -778,7 +777,6 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 		// no break
 
 		case 'post':
-		case 'quotepost':
 			$sql_data = [
 				'root_level'        => $root_level,
 				'author_id'         => $data['from_user_id'],
@@ -867,11 +865,8 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 				'pm_unread'     => 0])
 			);
 		}
-	}
 
-	// Set user last post time
-	if ($mode == 'reply' || $mode == 'quote' || $mode == 'quotepost' || $mode == 'post')
-	{
+		// Set user last post time
 		$sql = 'UPDATE ' . USERS_TABLE . "
 			SET user_lastpost_time = {$current_time}
 			WHERE user_id = " . $data['from_user_id'];

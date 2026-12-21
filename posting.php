@@ -1063,6 +1063,11 @@ if ($submit || $preview || $refresh)
 			$data['topic_replies'] = $post_data['topic_replies'];
 		}
 
+		if ($mode == 'quote')
+		{
+			$mode = 'reply';
+		}
+
 		require_once(PHPBB_ROOT_PATH . 'includes/posts_merging.php');
 
 		// Only return the username when it is either a guest posting or we are editing a post and
@@ -1090,7 +1095,7 @@ if ($submit || $preview || $refresh)
 			}
 		}
 
-		if ($config['enable_post_confirm'] && !$user->data['is_registered'] && (isset($captcha) && $captcha->is_solved() === true) && ($mode == 'post' || $mode == 'reply' || $mode == 'quote'))
+		if ($config['enable_post_confirm'] && !$user->data['is_registered'] && (isset($captcha) && $captcha->is_solved() === true) && ($mode == 'post' || $mode == 'reply'))
 		{
 			$captcha->reset();
 		}

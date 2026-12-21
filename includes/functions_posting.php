@@ -1114,7 +1114,7 @@ function user_notification($mode, $subject, $topic_title, $forum_name, $forum_id
 {
 	global $db, $user, $config, $auth;
 
-	$topic_notification = ($mode == 'reply' || $mode == 'quote');
+	$topic_notification = ($mode == 'reply');
 	$forum_notification = ($mode == 'post');
 
 	if (!$topic_notification && !$forum_notification)
@@ -1558,9 +1558,9 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 	{
 		$post_mode = ($data['topic_replies_real'] == 0) ? 'edit_topic' : (($data['topic_first_post_id'] == $data['post_id']) ? 'edit_first_post' : (($data['topic_last_post_id'] == $data['post_id']) ? 'edit_last_post' : 'edit'));
 	}
-	else if ($mode == 'post' || $mode == 'reply' || $mode == 'quote')
+	else if ($mode == 'post' || $mode == 'reply')
 	{
-		$post_mode = ($mode == 'quote') ? 'reply' : $mode;
+		$post_mode = $mode;
 		$update_message = true;
 	}
 	else
@@ -2312,7 +2312,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 	mark_read_topic($data['topic_id'], time());
 
 	// Send Notifications
-	if (($mode == 'reply' || $mode == 'quote' || $mode == 'post') && $post_approval)
+	if (($mode == 'reply' || $mode == 'post') && $post_approval)
 	{
 		// If a username was supplied or the poster is a guest, we will use the supplied username.
 		// Doing it this way we can use "...post by guest-username..." in notifications when

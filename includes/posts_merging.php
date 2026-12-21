@@ -10,7 +10,7 @@ if (!defined('IN_PHPBB'))
 	exit;
 }
 
-if (($mode != 'reply' && $mode != 'quote') || !$auth->acl_get('f_noapprove', $data['forum_id'])) { return; }
+if ($mode != 'reply' || !$auth->acl_get('f_noapprove', $data['forum_id'])) { return; }
 
 // Get merging data
 $sql = 'SELECT f.*, t.*, p.* FROM ' . POSTS_TABLE . ' p, ' . TOPICS_TABLE . ' t, ' . FORUMS_TABLE . ' f
