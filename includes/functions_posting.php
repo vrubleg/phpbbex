@@ -287,48 +287,6 @@ function posting_gen_topic_icons($mode, $icon_id)
 	return false;
 }
 
-/**
-* Build topic types able to be selected
-*/
-function posting_gen_topic_types($forum_id, $cur_topic_type = POST_NORMAL)
-{
-	global $auth, $user, $template;
-
-	$can_sticky = $auth->acl_get('f_sticky', $forum_id);
-	$can_announce = $auth->acl_get('f_announce', $forum_id);
-
-	if (!$can_sticky && !$can_announce)
-	{
-		return false;
-	}
-
-	$topic_types = [POST_NORMAL => 'POST_NORMAL'];
-	if ($can_sticky)
-	{
-		$topic_types[POST_STICKY] = 'POST_STICKY';
-	}
-	if ($can_announce)
-	{
-		$topic_types[POST_ANNOUNCE] = 'POST_ANNOUNCEMENT';
-	}
-
-	foreach ($topic_types as $value => $lang)
-	{
-		$template->assign_block_vars('topic_type', [
-			'VALUE'        => $value,
-			'S_CHECKED'    => ($cur_topic_type == $value) ? ' checked="checked"' : '',
-			'L_TOPIC_TYPE' => $user->lang[$lang],
-		]);
-	}
-
-	$template->assign_vars([
-		'S_TOPIC_TYPE_STICKY'   => $can_sticky,
-		'S_TOPIC_TYPE_ANNOUNCE' => $can_announce,
-	]);
-
-	return true;
-}
-
 //
 // Attachment related functions
 //

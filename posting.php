@@ -630,6 +630,20 @@ if ($load && ($mode == 'reply' || $mode == 'quote' || $mode == 'post') && $post_
 	load_drafts($topic_id, $forum_id);
 }
 
+// Changing a topic requires permission for both its current and requested types.
+$topic_types = [];
+if ($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_post_id']))
+{
+	$topic_types[POST_NORMAL] = 'POST_NORMAL';
+	if ($auth->acl_get('f_sticky', $forum_id))
+	{
+		$topic_types[POST_STICKY] = 'POST_STICKY';
+	}
+	if ($auth->acl_get('f_announce', $forum_id))
+	{
+		$topic_types[POST_ANNOUNCE] = 'POST_ANNOUNCEMENT';
+	}
+}
 
 if ($submit || $preview || $refresh)
 {
@@ -646,10 +660,20 @@ if ($submit || $preview || $refresh)
 	$post_data['username']          = utf8_normalize_nfc(request_var('username', $post_data['username'], true));
 	$post_data['post_edit_reason']  = (!empty($_POST['edit_reason']) && $mode == 'edit' && $auth->acl_get('m_edit', $forum_id)) ? utf8_normalize_nfc(request_var('edit_reason', '', true)) : '';
 
-	$post_data['orig_topic_type']   = $post_data['topic_type'];
-	$post_data['topic_type']        = request_var('topic_type', (($mode != 'post') ? (int) $post_data['topic_type'] : POST_NORMAL));
-	$post_data['topic_time_limit']  = request_var('topic_time_limit', (($mode != 'post') ? (int) $post_data['topic_time_limit'] : 0));
-	$post_data['topic_priority']    = request_var('topic_priority', (($mode != 'post') ? (int) $post_data['topic_priority'] : 0));
+	if (isset($topic_types[$post_data['topic_type']]))
+	{
+		$topic_type = request_var('topic_type', (int) $post_data['topic_type']);
+		if (isset($topic_types[$topic_type]))
+		{
+			$post_data['topic_type'] = $topic_type;
+			$post_data['topic_time_limit'] = max(0, request_var('topic_time_limit', (int) $post_data['topic_time_limit']));
+			$post_data['topic_priority'] = request_var('topic_priority', (int) $post_data['topic_priority']);
+		}
+		else if ($mode == 'post' && in_array($topic_type, [POST_STICKY, POST_ANNOUNCE]))
+		{
+			$error[] = $user->lang[($topic_type == POST_STICKY) ? 'CANNOT_POST_STICKY' : 'CANNOT_POST_ANNOUNCE'];
+		}
+	}
 
 	if ($config['enable_topic_icons'])
 	{
@@ -954,40 +978,6 @@ if ($submit || $preview || $refresh)
 		$poll = [];
 	}
 
-	// Check topic type
-	if ($post_data['topic_type'] != POST_NORMAL && ($mode == 'post' || ($mode == 'edit' && $post_data['topic_first_post_id'] == $post_id)))
-	{
-		switch ($post_data['topic_type'])
-		{
-			case POST_ANNOUNCE:
-				$auth_option = 'f_announce';
-			break;
-
-			case POST_STICKY:
-				$auth_option = 'f_sticky';
-			break;
-
-			default:
-				$auth_option = '';
-			break;
-		}
-
-		if (!$auth->acl_get($auth_option, $forum_id))
-		{
-			// There is a special case where a user edits his post whereby the topic type got changed by an admin/mod.
-			// Another case would be a mod not having sticky permissions for example but edit permissions.
-			if ($mode == 'edit')
-			{
-				// To prevent non-authed users messing around with the topic type we reset it to the original one.
-				$post_data['topic_type'] = $post_data['orig_topic_type'];
-			}
-			else
-			{
-				$error[] = $user->lang['CANNOT_POST_' . str_replace('F_', '', strtoupper($auth_option))];
-			}
-		}
-	}
-
 	if (sizeof($message_parser->warn_msg))
 	{
 		$error[] = implode('<br>', $message_parser->warn_msg);
@@ -1288,12 +1278,22 @@ generate_smilies();
 // Generate inline attachment select box
 posting_gen_inline_attachments($attachment_data);
 
-// Do show topic type selection only in first post.
-$topic_type_toggle = false;
-
-if ($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_post_id']))
+$topic_type_toggle = sizeof($topic_types) > 1 && isset($topic_types[$post_data['topic_type']]);
+if ($topic_type_toggle)
 {
-	$topic_type_toggle = posting_gen_topic_types($forum_id, $post_data['topic_type']);
+	foreach ($topic_types as $value => $lang)
+	{
+		$template->assign_block_vars('topic_type', [
+			'VALUE'        => $value,
+			'S_CHECKED'    => ($post_data['topic_type'] == $value) ? ' checked="checked"' : '',
+			'L_TOPIC_TYPE' => $user->lang[$lang],
+		]);
+	}
+
+	$template->assign_vars([
+		'S_TOPIC_TYPE_STICKY'   => isset($topic_types[POST_STICKY]),
+		'S_TOPIC_TYPE_ANNOUNCE' => isset($topic_types[POST_ANNOUNCE]),
+	]);
 }
 
 // Don't show icon selection if not first message and subject is empty.
