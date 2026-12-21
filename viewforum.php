@@ -258,8 +258,6 @@ $sql_array = [
 	'LEFT_JOIN' => [],
 ];
 
-$sql_approved = ($auth->acl_get('m_approve', $forum_id)) ? '' : 'AND t.topic_approved = 1';
-
 if ($user->data['is_registered'])
 {
 	$sql_array['LEFT_JOIN'][] = ['FROM' => [TOPICS_TRACK_TABLE => 'tt'], 'ON' => 'tt.topic_id = t.topic_id AND tt.user_id = ' . $user->data['user_id']];
@@ -292,15 +290,15 @@ else
 if ($forum_data['forum_type'] == FORUM_POST || !sizeof($active_forum_ary))
 {
 	$sql_where = 't.forum_id = ' . $forum_id;
-}
-else if (empty($active_forum_ary['exclude_forum_id']))
-{
-	$sql_where = $db->sql_in_set('t.forum_id', $active_forum_ary['forum_id']);
+	$sql_approved = ($auth->acl_get('m_approve', $forum_id)) ? '' : 'AND t.topic_approved = 1';
 }
 else
 {
-	$get_forum_ids = array_diff($active_forum_ary['forum_id'], $active_forum_ary['exclude_forum_id']);
-	$sql_where = (sizeof($get_forum_ids)) ? $db->sql_in_set('t.forum_id', $get_forum_ids) : 't.forum_id = ' . $forum_id;
+	// Active topics use the approval permissions of each forum, not the category.
+	$get_forum_ids = array_diff($active_forum_ary['forum_id'], $active_forum_ary['exclude_forum_id'] ?? []);
+	$approve_forums = array_intersect($get_forum_ids, array_keys($auth->acl_getf('m_approve', true)));
+	$sql_where = $db->sql_in_set('t.forum_id', $get_forum_ids, false, true);
+	$sql_approved = 'AND (t.topic_approved = 1 OR ' . $db->sql_in_set('t.forum_id', $approve_forums, false, true) . ')';
 }
 
 // Grab just the sorted topic ids
