@@ -697,8 +697,7 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 {
 	global $db, $auth, $config, $template, $user;
 
-	// We do not handle erasing pms here
-	if ($mode == 'delete')
+	if (!in_array($mode, ['post', 'reply', 'quote', 'quotepost', 'edit'], true))
 	{
 		return false;
 	}
@@ -712,7 +711,7 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 	// Recipient Information
 	$recipients = [];
 
-	if ($mode != 'edit' && $mode != 'reparse')
+	if ($mode != 'edit')
 	{
 		// Build recipient list.
 		if (!empty($data['address_list']) && is_array($data['address_list']))
@@ -801,7 +800,6 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 		break;
 
 		case 'edit':
-		case 'reparse':
 			$sql_data = [
 				'icon_id'           => $data['icon_id'],
 				'enable_bbcode'     => $data['enable_bbcode'],
@@ -811,42 +809,27 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 				'message_subject'   => $subject,
 				'message_text'      => $data['message'],
 				'message_attachment'=> (!empty($data['attachment_data'])) ? 1 : 0,
+				'message_edit_time' => $current_time,
 				'bbcode_bitfield'   => $data['bbcode_bitfield'],
 				'bbcode_uid'        => $data['bbcode_uid']
 			];
-			if ($mode == 'edit')
-			{
-				$sql_data['message_edit_time'] = $current_time;
-			}
 		break;
 	}
 
-	if (sizeof($sql_data))
+	if ($mode == 'edit')
 	{
-		$query = '';
-
-		if ($mode == 'post' || $mode == 'reply' || $mode == 'quote' || $mode == 'quotepost')
-		{
-			$db->sql_query('INSERT INTO ' . PRIVMSGS_TABLE . ' ' . $db->sql_build_array('INSERT', $sql_data));
-			$data['msg_id'] = $db->sql_nextid();
-		}
-		else if ($mode == 'edit')
-		{
-			$sql = 'UPDATE ' . PRIVMSGS_TABLE . '
-				SET message_edit_count = message_edit_count + 1, ' . $db->sql_build_array('UPDATE', $sql_data) . '
-				WHERE msg_id = ' . $data['msg_id'];
-			$db->sql_query($sql);
-		}
-		else if ($mode == 'reparse')
-		{
-			$sql = 'UPDATE ' . PRIVMSGS_TABLE . '
-				SET ' . $db->sql_build_array('UPDATE', $sql_data) . '
-				WHERE msg_id = ' . $data['msg_id'];
-			$db->sql_query($sql);
-		}
+		$sql = 'UPDATE ' . PRIVMSGS_TABLE . '
+			SET message_edit_count = message_edit_count + 1, ' . $db->sql_build_array('UPDATE', $sql_data) . '
+			WHERE msg_id = ' . $data['msg_id'];
+		$db->sql_query($sql);
+	}
+	else
+	{
+		$db->sql_query('INSERT INTO ' . PRIVMSGS_TABLE . ' ' . $db->sql_build_array('INSERT', $sql_data));
+		$data['msg_id'] = $db->sql_nextid();
 	}
 
-	if ($mode != 'edit' && $mode != 'reparse')
+	if ($mode != 'edit')
 	{
 		if ($sql)
 		{
@@ -896,7 +879,7 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 	}
 
 	// Submit Attachments
-	if (!empty($data['attachment_data']) && $data['msg_id'] && in_array($mode, ['post', 'reply', 'edit', 'reparse', 'quote', 'quotepost']))
+	if (!empty($data['attachment_data']) && $data['msg_id'])
 	{
 		$space_taken = $files_added = 0;
 		$orphan_rows = [];
@@ -990,7 +973,7 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 	$db->sql_transaction('commit');
 
 	// Send Notifications
-	if ($mode != 'edit' && $mode != 'reparse')
+	if ($mode != 'edit')
 	{
 		pm_notification($mode, $data['from_username'], $recipients, $subject, $data['message'], $data['msg_id']);
 	}
