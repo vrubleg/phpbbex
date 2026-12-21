@@ -70,6 +70,11 @@ $subject = $post_data['post_subject'];
 $separator = "\n\n[upd=" . $current_time . ']' . $subject . "[/upd]\n";
 $merge_parser->message .= $separator . $addon_for_merge;
 
+if ($merge_post_data['bbcode_uid'] !== '')
+{
+	$merge_parser->bbcode_uid = $merge_post_data['bbcode_uid'];
+}
+
 // Fall back to a regular reply if parsing the combined message fails.
 $merge_errors = $merge_parser->parse($merge_post_data['enable_bbcode'], $merge_post_data['enable_magic_url'], $merge_post_data['enable_smilies']);
 if ($merge_errors)
@@ -77,11 +82,19 @@ if ($merge_errors)
 	return;
 }
 
+// The poll title and options share the first post's BBCode bitfield.
+if ($merge_post_id == $merge_post_data['topic_first_post_id'] && $merge_post_data['poll_title'] !== '')
+{
+	$bitfield = new bitfield($merge_post_data['bbcode_bitfield']);
+	$bitfield->merge(new bitfield($merge_parser->bbcode_bitfield));
+	$merge_parser->bbcode_bitfield = $bitfield->get_base64();
+}
+
 $poster_id = (int) $merge_post_data['poster_id'];
 
 // Prepare post data for update
 $sql_data[POSTS_TABLE]['sql'] = [
-	'bbcode_uid'        => $merge_parser->bbcode_bitfield ? $merge_parser->bbcode_uid : '',
+	'bbcode_uid'        => $merge_parser->bbcode_uid,
 	'bbcode_bitfield'   => $merge_parser->bbcode_bitfield,
 	'post_text'         => $merge_parser->message,
 	'post_merged'       => $current_time,
