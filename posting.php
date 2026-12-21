@@ -776,8 +776,11 @@ if ($submit || $preview || $refresh)
 	$new_message_hash = md5($message_parser->message);
 	$new_subject_hash = md5($post_data['post_subject']);
 
-	// Save message for posts merging
-	$addon_for_merge = $message_parser->message;
+	// Keep the unparsed reply so it can be parsed together with the previous post.
+	if (($mode == 'reply' || $mode == 'quote') && (!$user->data['is_registered'] || request_var('do_merge', false)))
+	{
+		$merge_text = $message_parser->message;
+	}
 
 	// If the hash has changed, the post was edited while we were editing it.
 	// Notify and show user the changed post
@@ -1068,7 +1071,10 @@ if ($submit || $preview || $refresh)
 			$mode = 'reply';
 		}
 
-		require_once(PHPBB_ROOT_PATH . 'includes/posts_merging.php');
+		if (isset($merge_text))
+		{
+			$data['merge_text'] = $merge_text;
+		}
 
 		// Only return the username when it is either a guest posting or we are editing a post and
 		// the username was supplied; otherwise post_data might hold the data of the post that is

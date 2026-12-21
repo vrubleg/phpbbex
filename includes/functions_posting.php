@@ -1547,6 +1547,94 @@ function delete_post($forum_id, $topic_id, $post_id, &$data)
 }
 
 /**
+* Prepare a merged post inside the submission transaction.
+* Leave the parsed reply intact if it must be submitted separately.
+*/
+function prepare_post_merge(&$data, $subject, $current_time)
+{
+	global $db, $user, $config;
+
+	$sql = 'SELECT p.post_id, p.post_subject, p.post_text, p.post_attachment, p.poster_browser_id,
+			p.bbcode_uid, p.bbcode_bitfield, p.enable_bbcode, p.enable_magic_url, p.enable_smilies,
+			t.topic_first_post_id, t.topic_last_post_time, t.poll_title
+		FROM ' . TOPICS_TABLE . ' t
+		JOIN ' . POSTS_TABLE . ' p ON p.post_id = t.topic_last_post_id AND p.topic_id = t.topic_id
+		WHERE t.topic_id = ' . (int) $data['topic_id'] . '
+			AND t.forum_id = ' . (int) $data['forum_id'] . '
+			AND p.poster_id = ' . (int) $user->data['user_id'] . '
+			AND p.post_approved = 1
+			AND p.post_edit_locked = 0
+		FOR UPDATE';
+	$result = $db->sql_query($sql);
+	$post = $db->sql_fetchrow($result);
+	$db->sql_freeresult($result);
+
+	if (!$post)
+	{
+		return false;
+	}
+
+	// The merge interval is enforced only for guests. For registered users it only sets the checkbox default.
+	if (!$user->data['is_registered'] && ($user->data['browser_id'] != $post['poster_browser_id'] || ($current_time - $post['topic_last_post_time']) >= (int) $config['merge_interval'] * 3600))
+	{
+		return false;
+	}
+
+	if ((int) $config['max_post_chars'] && utf8_strlen($post['post_text']) + utf8_strlen($data['merge_text']) + 200 > (int) $config['max_post_chars'])
+	{
+		return false;
+	}
+
+	$parser = new parse_message($post['post_text']);
+	$parser->attachment_data = $data['attachment_data'];
+	if ($parser->attachment_limit_exceeded($data['forum_id'], $post['post_id']))
+	{
+		return false;
+	}
+
+	$parser->decode_message($post['bbcode_uid']);
+	$parser->message = html_entity_decode($parser->message, ENT_COMPAT, 'UTF-8');
+
+	// New attachments precede the original ones in the combined post.
+	$count = count($data['attachment_data']);
+	if ($count)
+	{
+		$parser->message = preg_replace_callback('#\[attachment=([0-9]+)\](.*?)\[/attachment\]#', function ($m) use ($count) {
+			return '[attachment=' . ($m[1] + $count) . ']' . $m[2] . '[/attachment]';
+		}, $parser->message);
+	}
+
+	set_var($parser->message, $parser->message, 'string', true);
+	$parser->message .= "\n\n[upd=" . $current_time . ']' . $subject . "[/upd]\n" . $data['merge_text'];
+
+	if ($post['bbcode_uid'] !== '')
+	{
+		$parser->bbcode_uid = $post['bbcode_uid'];
+	}
+
+	if ($parser->parse($post['enable_bbcode'], $post['enable_magic_url'], $post['enable_smilies']))
+	{
+		return false;
+	}
+
+	// The poll title and options share the first post's BBCode bitfield.
+	if ($post['post_id'] == $post['topic_first_post_id'] && $post['poll_title'] !== '')
+	{
+		$bitfield = new bitfield($post['bbcode_bitfield']);
+		$bitfield->merge(new bitfield($parser->bbcode_bitfield));
+		$parser->bbcode_bitfield = $bitfield->get_base64();
+	}
+
+	$data['post_id'] = (int) $post['post_id'];
+	$data['post_subject'] = $post['post_subject'];
+	$data['post_attachment'] = $post['post_attachment'] || $count;
+	$data['message'] = $parser->message;
+	$data['bbcode_uid'] = $parser->bbcode_uid;
+	$data['bbcode_bitfield'] = $parser->bbcode_bitfield;
+	return true;
+}
+
+/**
 * Submit Post
 * @todo Split up and create lightweight, simple API for this.
 */
@@ -1615,9 +1703,25 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 	// Start the transaction here
 	$db->sql_transaction('begin');
 
+	if ($post_mode == 'reply' && $post_approval && isset($data['merge_text']) && prepare_post_merge($data, $subject, $current_time))
+	{
+		$post_mode = 'merge';
+		$subject = $data['post_subject'];
+	}
+
 	// Collect Information
 	switch ($post_mode)
 	{
+		case 'merge':
+			$sql_data[POSTS_TABLE]['sql'] = [
+				'post_text'         => $data['message'],
+				'bbcode_bitfield'   => $data['bbcode_bitfield'],
+				'bbcode_uid'        => $data['bbcode_uid'],
+				'post_merged'       => $current_time,
+				'post_attachment'   => (int) $data['post_attachment'],
+			];
+		break;
+
 		case 'post':
 		case 'reply':
 			$sql_data[POSTS_TABLE]['sql'] = [
@@ -1713,7 +1817,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		break;
 	}
 
-	$post_approved = $sql_data[POSTS_TABLE]['sql']['post_approved'];
+	$post_approved = ($post_mode == 'merge') ? 1 : $sql_data[POSTS_TABLE]['sql']['post_approved'];
 	$topic_row = [];
 
 	// And the topic ladies and gentlemen
@@ -1767,6 +1871,13 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				$sql_data[FORUMS_TABLE]['stat'][] = 'forum_posts = forum_posts + 1';
 			}
 			$sql_data[FORUMS_TABLE]['stat'][] = 'forum_topics_real = forum_topics_real + 1' . (($post_approval) ? ', forum_topics = forum_topics + 1' : '');
+		break;
+
+		case 'merge':
+			if (!empty($data['attachment_data']))
+			{
+				$sql_data[TOPICS_TABLE]['stat'][] = 'topic_attachment = 1';
+			}
 		break;
 
 		case 'reply':
@@ -2100,7 +2211,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		// We edit the last post in a topic and this post is the latest in the forum (maybe)
 		// We edit the only post in the topic
 		// We edit the first post in the topic and all the other posts are not approved
-		if (($post_mode == 'post' || $post_mode == 'reply') && $post_approved)
+		if (($post_mode == 'post' || $post_mode == 'reply' || $post_mode == 'merge') && $post_approved)
 		{
 			$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_id = ' . $data['post_id'];
 			$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_post_subject = '" . $db->sql_escape($subject) . "'";
@@ -2188,7 +2299,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 	if ($post_approved)
 	{
 		// reply requires the whole thing
-		if ($post_mode == 'reply')
+		if ($post_mode == 'reply' || $post_mode == 'merge')
 		{
 			$sql_data[TOPICS_TABLE]['stat'][] = 'topic_last_post_id = ' . (int) $data['post_id'];
 			$sql_data[TOPICS_TABLE]['stat'][] = 'topic_last_poster_id = ' . (int) $user->data['user_id'];
@@ -2286,7 +2397,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 	{
 		require_once(PHPBB_ROOT_PATH . 'includes/search/fulltext_mysql.php');
 		$search = new fulltext_mysql();
-		$search->index($mode, $data['post_id'], $data['message'], $subject, $poster_id, $data['forum_id']);
+		$search->index(($post_mode == 'merge') ? 'edit' : $mode, $data['post_id'], $data['message'], $subject, $poster_id, $data['forum_id']);
 	}
 
 	// Topic Notification, do not change if moderator is changing other users posts...
