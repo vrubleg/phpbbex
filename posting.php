@@ -1373,7 +1373,7 @@ if (isset($captcha) && $captcha->is_solved() !== false)
 
 add_form_key('posting');
 
-$s_do_merge_allowed = $user->data['is_registered'] && ($mode == 'reply' || $mode == 'quote') && $post_data['topic_last_poster_id'] == $user->data['user_id'] && ($auth->acl_get('f_noapprove', $forum_id) || $auth->acl_get('m_approve', $forum_id));
+$s_do_merge_allowed = $user->data['is_registered'] && ($mode == 'reply' || $mode == 'quote') && $post_data['topic_last_poster_id'] == $user->data['user_id'] && $auth->acl_get('f_noapprove', $forum_id);
 $s_do_merge_checked = $s_do_merge_allowed && (($submit || $preview || $refresh) ? request_var('do_merge', false) : (($post_data['topic_first_post_id'] != $post_data['topic_last_post_id']) && ($current_time - $post_data['topic_last_post_time'] < intval($config['merge_interval']) * 3600)));
 
 $allowed_extension_sizes = get_allowed_extension_sizes($forum_id);

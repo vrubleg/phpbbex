@@ -10,8 +10,7 @@ if (!defined('IN_PHPBB'))
 	exit;
 }
 
-$post_need_approval = (!$auth->acl_get('f_noapprove', $data['forum_id']) && !$auth->acl_get('m_approve', $data['forum_id']));
-if (($mode != 'reply' && $mode != 'quote') || $post_need_approval) return;
+if (($mode != 'reply' && $mode != 'quote') || !$auth->acl_get('f_noapprove', $data['forum_id'])) { return; }
 
 // Get merging data
 $sql = 'SELECT f.*, t.*, p.* FROM ' . POSTS_TABLE . ' p, ' . TOPICS_TABLE . ' t, ' . FORUMS_TABLE . ' f
@@ -224,21 +223,8 @@ if ($merge_post_data['enable_indexing'])
 mark_read_topic($topic_id, $current_time);
 
 // Send Notifications
-if ($auth->acl_get('f_noapprove', $data['forum_id']) || $auth->acl_get('m_approve', $data['forum_id']))
-{
-	user_notification($mode, $subject, $data['topic_title'], $data['forum_name'], $data['forum_id'], $data['topic_id'], $merge_post_id);
-}
+user_notification($mode, $subject, $data['topic_title'], $data['forum_name'], $data['forum_id'], $data['topic_id'], $merge_post_id);
 
-//Generate redirection URL and redirecting
+// Redirect to the merged post
 $redirect_url = append_sid(PHPBB_ROOT_PATH . 'viewtopic.php', 't=' . $topic_id . '&amp;p=' . $merge_post_id) . '#p' . $merge_post_id;
-
-if ($auth->acl_get('f_noapprove', $merge_post_data['forum_id']) || $auth->acl_get('m_approve', $merge_post_data['forum_id']))
-{
-	redirect($redirect_url);
-}
-
-meta_refresh(3, $redirect_url);
-
-$message = $user->lang['POST_STORED_MOD'];
-$message .= '<br><br>' . sprintf($user->lang['RETURN_FORUM'], '<a href="' . append_sid(PHPBB_ROOT_PATH . 'viewforum.php', 'f=' . $merge_post_data['forum_id']) . '">', '</a>');
-trigger_error($message);
+redirect($redirect_url);
