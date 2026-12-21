@@ -1030,7 +1030,7 @@ class bbcode_firstpass extends bbcode
 	function fix_url($url)
 	{
 		$url = str_replace(' ', '%20', trim($url));
-		if ($url[0] === '/' && $url[1] === '/')
+		if (strpos($url, '//') === 0)
 		{
 			$url = 'http:' . $url;
 		}
