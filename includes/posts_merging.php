@@ -48,45 +48,42 @@ $do_merge = $do_merge && !$message_parser->attachment_limit_exceeded($forum_id, 
 
 if (!$do_merge) { return; }
 
-// Do merging
-$message_parser = new parse_message();
-
-$message_parser->message = $merge_post_data['post_text'];
-unset($merge_post_data['post_text']);
-
 // Decode text for update properly
-$message_parser->decode_message($merge_post_data['bbcode_uid']);
-$merge_post_data['post_text'] = html_entity_decode($message_parser->message,  ENT_COMPAT, 'UTF-8');
-unset($message_parser);
+$merge_parser = new parse_message($merge_post_data['post_text']);
+$merge_parser->decode_message($merge_post_data['bbcode_uid']);
+$merge_parser->message = html_entity_decode($merge_parser->message, ENT_COMPAT, 'UTF-8');
 
 // Handle with inline attachments
 if (!empty($data['attachment_data']))
 {
 	$count = count($data['attachment_data']);
-	$merge_post_data['post_text'] = preg_replace_callback('#\[attachment=([0-9]+)\](.*?)\[\/attachment\]#', function ($m) use ($count) {
+	$merge_parser->message = preg_replace_callback('#\[attachment=([0-9]+)\](.*?)\[\/attachment\]#', function ($m) use ($count) {
 		return '[attachment=' . ($m[1] + $count) . ']' . $m[2] .'[/attachment]';
-	}, $merge_post_data['post_text']);
+	}, $merge_parser->message);
 }
 
 // Make sure the message is safe
-set_var($merge_post_data['post_text'], $merge_post_data['post_text'], 'string', true);
+set_var($merge_parser->message, $merge_parser->message, 'string', true);
 
 // Merge posts
 $subject = $post_data['post_subject'];
 $separator = "\n\n[upd=" . $current_time . ']' . $subject . "[/upd]\n";
-$merge_post_data['post_text'] = $merge_post_data['post_text'] . $separator . $addon_for_merge;
+$merge_parser->message .= $separator . $addon_for_merge;
 
-// Prepare post for submit
-$options = '';
-generate_text_for_storage($merge_post_data['post_text'], $merge_post_data['bbcode_uid'], $merge_post_data['bbcode_bitfield'], $options, $merge_post_data['enable_bbcode'], $merge_post_data['enable_magic_url'], $merge_post_data['enable_smilies']);
+// Fall back to a regular reply if parsing the combined message fails.
+$merge_errors = $merge_parser->parse($merge_post_data['enable_bbcode'], $merge_post_data['enable_magic_url'], $merge_post_data['enable_smilies']);
+if ($merge_errors)
+{
+	return;
+}
 
 $poster_id = (int) $merge_post_data['poster_id'];
 
 // Prepare post data for update
 $sql_data[POSTS_TABLE]['sql'] = [
-	'bbcode_uid'        => $merge_post_data['bbcode_uid'],
-	'bbcode_bitfield'   => $merge_post_data['bbcode_bitfield'],
-	'post_text'         => $merge_post_data['post_text'],
+	'bbcode_uid'        => $merge_parser->bbcode_bitfield ? $merge_parser->bbcode_uid : '',
+	'bbcode_bitfield'   => $merge_parser->bbcode_bitfield,
+	'post_text'         => $merge_parser->message,
 	'post_merged'       => $current_time,
 	'post_attachment'   => (!empty($data['attachment_data'])) ? 1 : ($merge_post_data['post_attachment'] ? 1 : 0),
 ];
@@ -207,7 +204,7 @@ if ($merge_post_data['enable_indexing'])
 {
 	require_once(PHPBB_ROOT_PATH . 'includes/search/fulltext_mysql.php');
 	$search = new fulltext_mysql();
-	$search->index('edit', $merge_post_id, $merge_post_data['post_text'], $subject, $poster_id, $forum_id);
+	$search->index('edit', $merge_post_id, $merge_parser->message, $subject, $poster_id, $forum_id);
 }
 
 // Mark the topic read
