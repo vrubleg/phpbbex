@@ -393,6 +393,11 @@ else
 	{
 		if ($submit)
 		{
+			if (!check_form_key('gallery'))
+			{
+				trigger_error('FORM_INVALID');
+			}
+
 			// Check per-user album quota, unless the user may ignore it.
 			if (!phpbb_gallery::$auth->acl_check('i_unlimited', $album_id, $album_data['album_user_id']))
 			{
@@ -417,7 +422,10 @@ else
 
 			$process = new phpbb_gallery_upload($album_id, $upload_files_limit);
 			$process->set_rotating(request_var('rotate', [0]));
-			$process->get_images($upload_ids);
+			if (!$process->get_images($upload_ids))
+			{
+				trigger_error('FORM_INVALID');
+			}
 			$image_names = request_var('image_name', [''], true);
 			$process->set_names($image_names);
 			$process->set_descriptions(request_var('message', [''], true));

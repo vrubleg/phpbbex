@@ -441,36 +441,41 @@ class phpbb_gallery_upload
 
 	public function get_images($uploaded_ids)
 	{
-		global $db;
+		global $db, $user;
 
-		$image_ids = $filenames = [];
-		foreach ($uploaded_ids as $row => $check)
+		if (!$uploaded_ids || count($uploaded_ids) > $this->file_limit)
 		{
-			if (strpos($check, '$') == false) continue;
-			[$image_id, $filename] = explode('$', $check);
-			$image_ids[] = (int) $image_id;
-			$filenames[$image_id] = $filename;
-			$this->array_id2row[$image_id] = $row;
+			return false;
 		}
 
-		if (empty($image_ids)) return;
+		$image_ids = [];
+		foreach ($uploaded_ids as $row => $check)
+		{
+			$image_id = (int) $check;
+			if (!$image_id || isset($image_ids[$image_id]) || !hash_equals($this->upload_check($image_id), $check))
+			{
+				return false;
+			}
+			$image_ids[$image_id] = $row;
+		}
 
 		$sql = 'SELECT *
 			FROM ' . GALLERY_IMAGES_TABLE . '
 			WHERE image_status = ' . phpbb_gallery_image::STATUS_ORPHAN . '
-				AND ' . $db->sql_in_set('image_id', $image_ids);
+				AND image_album_id = ' . $this->album_id . '
+				AND image_user_id = ' . (int) $user->data['user_id'] . '
+				AND ' . $db->sql_in_set('image_id', array_keys($image_ids));
 		$result = $db->sql_query($sql);
 
 		while ($row = $db->sql_fetchrow($result))
 		{
-			if ($filenames[$row['image_id']] == substr($row['image_filename'], 0, 8))
-			{
-				$this->images[] = (int) $row['image_id'];
-				$this->image_data[(int) $row['image_id']] = $row;
-				$this->loaded_files++;
-			}
+			$this->images[] = (int) $row['image_id'];
+			$this->image_data[(int) $row['image_id']] = $row;
+			$this->loaded_files++;
 		}
 		$db->sql_freeresult($result);
+		$this->array_id2row = $image_ids;
+		return $this->loaded_files == count($uploaded_ids);
 	}
 
 	/**
@@ -505,15 +510,20 @@ class phpbb_gallery_upload
 		return ($get_types) ? $types : $extensions;
 	}
 
-	/**
-	* Generate some kind of check so users only complete the uplaod for their images
-	*/
+	// Guests share a user ID, so bind each upload to its session as well.
+	private function upload_check($image_id)
+	{
+		global $user;
+
+		return $image_id . '$' . hash_hmac('sha256', "gallery:{$this->album_id}:$image_id:{$user->session_id}", $user->data['user_form_salt']);
+	}
+
 	public function generate_hidden_fields()
 	{
 		$checks = [];
 		foreach ($this->images as $image_id)
 		{
-			$checks[] = $image_id . '$' . substr($this->image_data[$image_id]['image_filename'], 0, 8);
+			$checks[] = $this->upload_check($image_id);
 		}
 		return $checks;
 	}
