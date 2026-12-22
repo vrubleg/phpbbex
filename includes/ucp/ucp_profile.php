@@ -37,8 +37,9 @@ class ucp_profile
 		{
 			case 'reg_details':
 
+				$can_change_username = $config['allow_namechange'] && $auth->acl_get('u_chgname');
 				$data = [
-					'username'          => utf8_normalize_nfc(request_var('username', $user->data['username'], true)),
+					'username'          => $can_change_username ? utf8_normalize_nfc(request_var('username', $user->data['username'], true)) : $user->data['username'],
 					'email'             => strtolower(request_var('email', $user->data['user_email'])),
 					'new_password'      => request_var('new_password', '', true),
 					'cur_password'      => request_var('cur_password', '', true),
@@ -60,7 +61,7 @@ class ucp_profile
 							['email']],
 					];
 
-					if ($auth->acl_get('u_chgname') && $config['allow_namechange'])
+					if ($can_change_username)
 					{
 						$check_ary['username'] = [
 							['string', false, $config['min_name_chars'], $config['max_name_chars']],
@@ -94,8 +95,8 @@ class ucp_profile
 					if (!sizeof($error))
 					{
 						$sql_ary = [
-							'username'          => ($auth->acl_get('u_chgname') && $config['allow_namechange']) ? $data['username'] : $user->data['username'],
-							'username_clean'    => ($auth->acl_get('u_chgname') && $config['allow_namechange']) ? utf8_clean_string($data['username']) : $user->data['username_clean'],
+							'username'          => $data['username'],
+							'username_clean'    => $can_change_username ? utf8_clean_string($data['username']) : $user->data['username_clean'],
 							'user_email'        => ($auth->acl_get('u_chgemail')) ? $data['email'] : $user->data['user_email'],
 							'user_password'     => ($auth->acl_get('u_chgpasswd') && $data['new_password']) ? phpbb_hash($data['new_password']) : $user->data['user_password'],
 						];
@@ -104,7 +105,7 @@ class ucp_profile
 							$sql_ary['user_password_time'] = time();
 						}
 
-						if ($auth->acl_get('u_chgname') && $config['allow_namechange'] && $data['username'] != $user->data['username'])
+						if ($data['username'] != $user->data['username'])
 						{
 							add_log('user', $user->data['user_id'], 'LOG_USER_UPDATE_NAME', $user->data['username'], $data['username']);
 						}
@@ -200,7 +201,7 @@ class ucp_profile
 						}
 
 						// Need to update config, forum, topic, posting, messages, etc.
-						if ($data['username'] != $user->data['username'] && $auth->acl_get('u_chgname') && $config['allow_namechange'])
+						if ($data['username'] != $user->data['username'])
 						{
 							user_update_name($user->data['username'], $data['username']);
 						}
@@ -239,7 +240,7 @@ class ucp_profile
 					'L_USERNAME_EXPLAIN'        => sprintf($user->lang[$config['allow_name_chars'] . '_EXPLAIN'], $config['min_name_chars'], $config['max_name_chars']),
 					'L_CHANGE_PASSWORD_EXPLAIN' => sprintf($user->lang[$config['pass_complex'] . '_EXPLAIN'], $config['min_pass_chars'], $config['max_pass_chars']),
 
-					'S_CHANGE_USERNAME' => ($config['allow_namechange'] && $auth->acl_get('u_chgname')),
+					'S_CHANGE_USERNAME' => $can_change_username,
 					'S_CHANGE_EMAIL'    => (bool) $auth->acl_get('u_chgemail'),
 					'S_CHANGE_PASSWORD' => (bool) $auth->acl_get('u_chgpasswd'),
 				]);

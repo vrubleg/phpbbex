@@ -47,12 +47,20 @@ class acp_ranks
 				$hide_title = request_var('hide_title', 0);
 				$special_rank = request_var('special_rank', 0);
 				$min_posts = ($special_rank) ? 0 : max(0, request_var('min_posts', 0));
-				$rank_image = request_var('rank_image', '');
+				$rank_image = htmlspecialchars_decode(request_var('rank_image', '', true), ENT_COMPAT);
 
-				// The rank image has to be a jpg, gif, png or webp
-				if ($rank_image != '' && !preg_match('#\.(?:gif|png|jpe?g|webp)$#i', $rank_image))
+				// Only accept images offered by the rank editor.
+				if ($rank_image !== '')
 				{
-					$rank_image = '';
+					$imglist = filelist(PHPBB_ROOT_PATH . RANK_IMAGES_PATH);
+					$slash = strrpos($rank_image, '/');
+					$path = ($slash === false) ? '' : substr($rank_image, 0, $slash + 1);
+					$filename = substr($rank_image, strlen($path));
+
+					if (strlen($rank_image) > 255 || !in_array($filename, $imglist[$path] ?? [], true))
+					{
+						$rank_image = '';
+					}
 				}
 
 				if (!$rank_title)
@@ -65,7 +73,7 @@ class acp_ranks
 					'rank_hide_title'   => $hide_title,
 					'rank_special'      => $special_rank,
 					'rank_min'          => $min_posts,
-					'rank_image'        => htmlspecialchars_decode($rank_image)
+					'rank_image'        => $rank_image
 				];
 
 				if ($rank_id)
@@ -152,7 +160,7 @@ class acp_ranks
 				}
 				$db->sql_freeresult($result);
 
-				$imglist = filelist(PHPBB_ROOT_PATH . RANK_IMAGES_PATH, '');
+				$imglist = filelist(PHPBB_ROOT_PATH . RANK_IMAGES_PATH);
 				$edit_img = $filename_list = '';
 
 				foreach ($imglist as $path => $img_ary)
@@ -178,7 +186,8 @@ class acp_ranks
 							continue;
 						}
 
-						$filename_list .= '<option value="' . htmlspecialchars($img) . '"' . $selected . '>' . $img . ((in_array($img, $existing_imgs)) ? ' ' . $user->lang['RANK_IMAGE_IN_USE'] : '') . '</option>';
+						$label = htmlspecialchars($img);
+						$filename_list .= '<option value="' . $label . '"' . $selected . '>' . $label . ((in_array($img, $existing_imgs)) ? ' ' . $user->lang['RANK_IMAGE_IN_USE'] : '') . '</option>';
 					}
 				}
 
@@ -193,7 +202,7 @@ class acp_ranks
 
 					'RANK_TITLE'        => $ranks['rank_title'] ?? '',
 					'S_FILENAME_LIST'   => $filename_list,
-					'RANK_IMAGE'        => ($edit_img) ? PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . $edit_img : PHPBB_ADMIN_PATH . 'images/spacer.gif',
+					'RANK_IMAGE'        => ($edit_img) ? PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . htmlspecialchars($edit_img) : PHPBB_ADMIN_PATH . 'images/spacer.gif',
 					'S_SPECIAL_RANK'    => (isset($ranks['rank_special']) && $ranks['rank_special']),
 					'S_HIDE_TITLE'      => (isset($ranks['rank_hide_title']) && $ranks['rank_hide_title']),
 					'MIN_POSTS'         => (isset($ranks['rank_min']) && !$ranks['rank_special']) ? $ranks['rank_min'] : 0,
@@ -220,7 +229,7 @@ class acp_ranks
 				'S_SPECIAL_RANK'    => (bool) $row['rank_special'],
 				'S_HIDE_TITLE'      => (bool) $row['rank_hide_title'],
 
-				'RANK_IMAGE'        => PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . $row['rank_image'],
+				'RANK_IMAGE'        => PHPBB_ROOT_PATH . RANK_IMAGES_PATH . '/' . htmlspecialchars($row['rank_image']),
 				'RANK_TITLE'        => $row['rank_title'],
 				'MIN_POSTS'         => $row['rank_min'],
 

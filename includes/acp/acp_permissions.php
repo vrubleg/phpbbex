@@ -666,15 +666,12 @@ class acp_permissions
 		$ug_id = key($psubmit);
 		$forum_id = key($psubmit[$ug_id]);
 
-		if (empty($_POST['setting']) || empty($_POST['setting'][$ug_id]) || empty($_POST['setting'][$ug_id][$forum_id]) || !is_array($_POST['setting'][$ug_id][$forum_id]))
+		// request_var() does not support three-dimensional arrays.
+		$auth_settings = $this->filter_permissions($permission_type, $_POST['setting'][$ug_id][$forum_id] ?? [], $auth_admin);
+		if (!$auth_settings)
 		{
 			trigger_error('WRONG_PERMISSION_SETTING_FORMAT', E_USER_WARNING);
 		}
-
-		// We obtain and check $_POST['setting'][$ug_id][$forum_id] directly and not using request_var() because request_var()
-		// currently does not support the amount of dimensions required. ;)
-		//      $auth_settings = request_var('setting', array(0 => array(0 => array('' => 0))));
-		$auth_settings = array_map('intval', $_POST['setting'][$ug_id][$forum_id]);
 
 		// Do we have a role we want to set?
 		$assigned_role = (isset($_POST['role'][$ug_id][$forum_id])) ? (int) $_POST['role'][$ug_id][$forum_id] : 0;
@@ -703,12 +700,9 @@ class acp_permissions
 		$forum_id = array_unique($forum_id);
 
 		// If the auth settings differ from the assigned role, then do not set a role...
-		if ($assigned_role)
+		if ($assigned_role && !$this->check_assigned_role($permission_type, $assigned_role, $auth_settings))
 		{
-			if (!$this->check_assigned_role($assigned_role, $auth_settings))
-			{
-				$assigned_role = 0;
-			}
+			$assigned_role = 0;
 		}
 
 		// Update the permission set...
@@ -755,10 +749,15 @@ class acp_permissions
 		foreach ($auth_settings as $ug_id => $forum_auth_row)
 		{
 			$ug_id = (int) $ug_id;
-			$ug_ids[] = $ug_id;
-
 			foreach ($forum_auth_row as $forum_id => $auth_options)
 			{
+				$auth_options = $this->filter_permissions($permission_type, $auth_options, $auth_admin);
+				if (!$auth_options)
+				{
+					continue;
+				}
+
+				$ug_ids[$ug_id] = $ug_id;
 				$forum_id = (int) $forum_id;
 				$forum_ids[] = $forum_id;
 
@@ -766,17 +765,19 @@ class acp_permissions
 				$assigned_role = (isset($auth_roles[$ug_id][$forum_id])) ? (int) $auth_roles[$ug_id][$forum_id] : 0;
 
 				// If the auth settings differ from the assigned role, then do not set a role...
-				if ($assigned_role)
+				if ($assigned_role && !$this->check_assigned_role($permission_type, $assigned_role, $auth_options))
 				{
-					if (!$this->check_assigned_role($assigned_role, $auth_options))
-					{
-						$assigned_role = 0;
-					}
+					$assigned_role = 0;
 				}
 
 				// Update the permission set...
 				$auth_admin->acl_set($ug_type, $forum_id, $ug_id, $auth_options, $assigned_role, false);
 			}
+		}
+
+		if (!$ug_ids)
+		{
+			trigger_error('WRONG_PERMISSION_SETTING_FORMAT', E_USER_WARNING);
 		}
 
 		$auth_admin->acl_clear_prefetch();
@@ -805,39 +806,64 @@ class acp_permissions
 		}
 	}
 
+	// Only accept individual permissions of the selected type. acl_set() derives the global flag.
+	private function filter_permissions($permission_type, $settings, $auth_admin)
+	{
+		if (!is_array($settings))
+		{
+			return [];
+		}
+
+		$options = [];
+		foreach ($settings as $option => $setting)
+		{
+			if ($option !== $permission_type && strpos($option, $permission_type) === 0 && isset($auth_admin->acl_options['id'][$option]))
+			{
+				$options[$option] = (int) $setting;
+			}
+		}
+		return $options;
+	}
+
 	/**
-	* Compare auth settings with auth settings from role
-	* returns false if they differ, true if they are equal
+	* Check that the selected role matches the permission type and submitted settings.
 	*/
-	function check_assigned_role($role_id, &$auth_settings)
+	function check_assigned_role($permission_type, $role_id, $auth_settings)
 	{
 		global $db;
 
-		$sql = 'SELECT o.auth_option, r.auth_setting
-			FROM ' . ACL_OPTIONS_TABLE . ' o, ' . ACL_ROLES_DATA_TABLE . ' r
-			WHERE o.auth_option_id = r.auth_option_id
-				AND r.role_id = ' . $role_id;
+		$sql = 'SELECT o.auth_option, rd.auth_setting
+			FROM ' . ACL_OPTIONS_TABLE . ' o, ' . ACL_ROLES_DATA_TABLE . ' rd, ' . ACL_ROLES_TABLE . ' r
+			WHERE o.auth_option_id = rd.auth_option_id
+				AND rd.role_id = r.role_id
+				AND r.role_id = ' . (int) $role_id . "
+				AND r.role_type = '" . $db->sql_escape($permission_type) . "'";
 		$result = $db->sql_query($sql);
 
 		$test_auth_settings = [];
 		while ($row = $db->sql_fetchrow($result))
 		{
+			if (strpos($row['auth_option'], $permission_type) !== 0)
+			{
+				$db->sql_freeresult($result);
+				return false;
+			}
 			$test_auth_settings[$row['auth_option']] = $row['auth_setting'];
 		}
 		$db->sql_freeresult($result);
 
-		// We need to add any ACL_NO setting from auth_settings to compare correctly
-		foreach ($auth_settings as $option => $setting)
-		{
-			if ($setting == ACL_NO)
-			{
-				$test_auth_settings[$option] = $setting;
-			}
-		}
-
-		if (sizeof(array_diff_assoc($auth_settings, $test_auth_settings)))
+		if (!$test_auth_settings)
 		{
 			return false;
+		}
+
+		// ACL_NO is implicit only for options missing from the role.
+		foreach ($auth_settings as $option => $setting)
+		{
+			if ($setting != ($test_auth_settings[$option] ?? ACL_NO))
+			{
+				return false;
+			}
 		}
 
 		return true;

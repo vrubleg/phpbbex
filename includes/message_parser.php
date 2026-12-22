@@ -372,14 +372,11 @@ class bbcode_firstpass extends bbcode
 	*/
 	function bbcode_img($in)
 	{
-		global $user, $config;
-
 		if (!$this->check_bbcode('img', $in))
 		{
 			return $in;
 		}
 
-		$error = false;
 		$in = $this->fix_url($in);
 
 		// Checking urls
@@ -389,34 +386,7 @@ class bbcode_firstpass extends bbcode
 			return '[img]' . $in . '[/img]';
 		}
 
-		$full = $this->to_absolute_url($in);
-
-		if ($config['max_' . $this->mode . '_img_height'] || $config['max_' . $this->mode . '_img_width'])
-		{
-			$stats = @getimagesize(htmlspecialchars_decode($full));
-
-			if ($stats === false)
-			{
-				$error = true;
-				$this->warn_msg[] = $user->lang['UNABLE_GET_IMAGE_SIZE'];
-			}
-			else
-			{
-				if ($config['max_' . $this->mode . '_img_height'] && $config['max_' . $this->mode . '_img_height'] < $stats[1])
-				{
-					$error = true;
-					$this->warn_msg[] = sprintf($user->lang['MAX_IMG_HEIGHT_EXCEEDED'], $config['max_' . $this->mode . '_img_height']);
-				}
-
-				if ($config['max_' . $this->mode . '_img_width'] && $config['max_' . $this->mode . '_img_width'] < $stats[0])
-				{
-					$error = true;
-					$this->warn_msg[] = sprintf($user->lang['MAX_IMG_WIDTH_EXCEEDED'], $config['max_' . $this->mode . '_img_width']);
-				}
-			}
-		}
-
-		if ($error || $this->path_in_domain($full))
+		if ($this->path_in_domain($this->to_absolute_url($in)))
 		{
 			return '[img]' . $in . '[/img]';
 		}
@@ -429,15 +399,12 @@ class bbcode_firstpass extends bbcode
 	*/
 	function bbcode_flash($width, $height, $in)
 	{
-		global $user, $config;
-
 		if (!$this->check_bbcode('flash', $in))
 		{
 			return $in;
 		}
 
 		$in = trim($in);
-		$error = false;
 
 		// Do not allow 0-sizes generally being entered
 		if ($width <= 0 || $height <= 0)
@@ -454,23 +421,7 @@ class bbcode_firstpass extends bbcode
 			return '[flash=' . $width . ',' . $height . ']' . $in . '[/flash]';
 		}
 
-		// Apply the same size checks on flash files as on images
-		if ($config['max_' . $this->mode . '_img_height'] || $config['max_' . $this->mode . '_img_width'])
-		{
-			if ($config['max_' . $this->mode . '_img_height'] && $config['max_' . $this->mode . '_img_height'] < $height)
-			{
-				$error = true;
-				$this->warn_msg[] = sprintf($user->lang['MAX_FLASH_HEIGHT_EXCEEDED'], $config['max_' . $this->mode . '_img_height']);
-			}
-
-			if ($config['max_' . $this->mode . '_img_width'] && $config['max_' . $this->mode . '_img_width'] < $width)
-			{
-				$error = true;
-				$this->warn_msg[] = sprintf($user->lang['MAX_FLASH_WIDTH_EXCEEDED'], $config['max_' . $this->mode . '_img_width']);
-			}
-		}
-
-		if ($error || $this->path_in_domain($in))
+		if ($this->path_in_domain($in))
 		{
 			return '[flash=' . $width . ',' . $height . ']' . $in . '[/flash]';
 		}
@@ -1030,7 +981,7 @@ class bbcode_firstpass extends bbcode
 	function fix_url($url)
 	{
 		$url = str_replace(' ', '%20', trim($url));
-		if ($url[0] === '/' && $url[1] === '/')
+		if (strpos($url, '//') === 0)
 		{
 			$url = 'http:' . $url;
 		}
@@ -1190,7 +1141,7 @@ class parse_message extends bbcode_firstpass
 
 		$this->mode = $mode;
 
-		foreach (['chars', 'smilies', 'urls', 'imgs', 'font_size', 'img_height', 'img_width'] as $key)
+		foreach (['chars', 'smilies', 'urls', 'imgs', 'font_size'] as $key)
 		{
 			if (!isset($config['max_' . $mode . '_' . $key]))
 			{
@@ -1467,13 +1418,12 @@ class parse_message extends bbcode_firstpass
 	/**
 	* Parse Attachments
 	*/
-	function parse_attachments($form_name, $mode, $forum_id, $submit, $preview, $refresh, $is_message = false)
+	function parse_attachments($form_name, $post_msg_id, $forum_id, $submit, $preview, $refresh, $is_message = false)
 	{
-		global $config, $auth, $user, $db;
+		global $config, $user, $db;
 
 		$error = [];
 
-		$num_attachments = sizeof($this->attachment_data);
 		$this->filename_data['filecomment'] = utf8_normalize_nfc(request_var('filecomment', '', true));
 		$upload_file = (isset($_FILES[$form_name]) && $_FILES[$form_name]['name'] != 'none' && trim($_FILES[$form_name]['name']));
 
@@ -1497,13 +1447,16 @@ class parse_message extends bbcode_firstpass
 			}
 		}
 
-		$cfg = [];
-		$cfg['max_attachments'] = ($is_message) ? $config['max_attachments_pm'] : $config['max_attachments'];
+		$max_attachments = $is_message ? $config['max_attachments_pm'] : $config['max_attachments'];
 		$forum_id = ($is_message) ? 0 : $forum_id;
 
-		if ($submit && in_array($mode, ['post', 'reply', 'quote', 'edit']) && $upload_file)
+		if ($submit)
 		{
-			if ($num_attachments < $cfg['max_attachments'] || $auth->acl_get('a_') || $auth->acl_get('m_', $forum_id))
+			if ($this->attachment_limit_exceeded($forum_id, $post_msg_id, $is_message, $upload_file))
+			{
+				$error[] = sprintf($user->lang['TOO_MANY_ATTACHMENTS'], $max_attachments);
+			}
+			else if ($upload_file)
 			{
 				$filedata = upload_attachment($form_name, $forum_id, false, '', $is_message);
 				$error = $filedata['error'];
@@ -1549,10 +1502,6 @@ class parse_message extends bbcode_firstpass
 					// post. :)
 					$filedata['post_attach'] = false;
 				}
-			}
-			else
-			{
-				$error[] = sprintf($user->lang['TOO_MANY_ATTACHMENTS'], $cfg['max_attachments']);
 			}
 		}
 
@@ -1608,7 +1557,7 @@ class parse_message extends bbcode_firstpass
 			}
 			else if (($add_file || $preview) && $upload_file)
 			{
-				if ($num_attachments < $cfg['max_attachments'] || $auth->acl_gets('m_', 'a_', $forum_id))
+				if (!$this->attachment_limit_exceeded($forum_id, $post_msg_id, $is_message, true))
 				{
 					$filedata = upload_attachment($form_name, $forum_id, false, '', $is_message);
 					$error = array_merge($error, $filedata['error']);
@@ -1647,7 +1596,7 @@ class parse_message extends bbcode_firstpass
 				}
 				else
 				{
-					$error[] = sprintf($user->lang['TOO_MANY_ATTACHMENTS'], $cfg['max_attachments']);
+					$error[] = sprintf($user->lang['TOO_MANY_ATTACHMENTS'], $max_attachments);
 				}
 			}
 			else if ($update_file && $upload_file)
@@ -1721,15 +1670,13 @@ class parse_message extends bbcode_firstpass
 	/**
 	* Get Attachment Data
 	*/
-	function get_submitted_attachment_data($check_user_id = false)
+	function get_submitted_attachment_data($check_user_id, $post_msg_id, $is_message = false)
 	{
-		global $user, $db, $config;
+		global $user, $db;
 
 		$this->filename_data['filecomment'] = utf8_normalize_nfc(request_var('filecomment', '', true));
 		$attachment_data = $_POST['attachment_data'] ?? [];
 		$this->attachment_data = [];
-
-		$check_user_id = ($check_user_id === false) ? $user->data['user_id'] : $check_user_id;
 
 		if (!sizeof($attachment_data))
 		{
@@ -1750,14 +1697,16 @@ class parse_message extends bbcode_firstpass
 			}
 		}
 
-		// Regenerate already posted attachments
-		if (sizeof($not_orphan))
+		// Existing files must belong to the post or private message being edited.
+		if ($post_msg_id && sizeof($not_orphan))
 		{
-			// Get the attachment data, based on the poster id...
 			$sql = 'SELECT attach_id, is_orphan, real_filename, attach_comment
 				FROM ' . ATTACHMENTS_TABLE . '
 				WHERE ' . $db->sql_in_set('attach_id', array_keys($not_orphan)) . '
-					AND poster_id = ' . $check_user_id;
+					AND poster_id = ' . (int) $check_user_id . '
+					AND post_msg_id = ' . (int) $post_msg_id . '
+					AND in_message = ' . (int) $is_message . '
+					AND is_orphan = 0';
 			$result = $db->sql_query($sql);
 
 			while ($row = $db->sql_fetchrow($result))
@@ -1771,11 +1720,6 @@ class parse_message extends bbcode_firstpass
 			$db->sql_freeresult($result);
 		}
 
-		if (sizeof($not_orphan))
-		{
-			trigger_error('NO_ACCESS_ATTACHMENT', E_USER_ERROR);
-		}
-
 		// Regenerate newly uploaded attachments
 		if (sizeof($orphan))
 		{
@@ -1783,6 +1727,7 @@ class parse_message extends bbcode_firstpass
 				FROM ' . ATTACHMENTS_TABLE . '
 				WHERE ' . $db->sql_in_set('attach_id', array_keys($orphan)) . '
 					AND poster_id = ' . $user->data['user_id'] . '
+					AND in_message = ' . (int) $is_message . '
 					AND is_orphan = 1';
 			$result = $db->sql_query($sql);
 
@@ -1797,12 +1742,42 @@ class parse_message extends bbcode_firstpass
 			$db->sql_freeresult($result);
 		}
 
-		if (sizeof($orphan))
+		if ($not_orphan || $orphan)
 		{
-			trigger_error('NO_ACCESS_ATTACHMENT', E_USER_ERROR);
+			http_response_code(403);
+			trigger_error('NO_ACCESS_ATTACHMENT', E_USER_WARNING);
 		}
 
 		ksort($this->attachment_data);
+	}
+
+	/**
+	* Count verified new files and all stored attachments, including those omitted from the form.
+	*/
+	function attachment_limit_exceeded($forum_id, $post_msg_id, $is_message = false, $upload_file = false)
+	{
+		global $auth, $config, $db;
+
+		$new_files = array_sum(array_column($this->attachment_data, 'is_orphan')) + (int) $upload_file;
+		if (!$new_files || $auth->acl_gets('m_', 'a_', $forum_id))
+		{
+			return false;
+		}
+
+		$existing_files = 0;
+		if ($post_msg_id)
+		{
+			$sql = 'SELECT COUNT(*) AS num_attachments
+				FROM ' . ATTACHMENTS_TABLE . '
+				WHERE post_msg_id = ' . (int) $post_msg_id . '
+					AND in_message = ' . (int) $is_message . '
+					AND is_orphan = 0';
+			$result = $db->sql_query($sql);
+			$existing_files = (int) $db->sql_fetchfield('num_attachments');
+			$db->sql_freeresult($result);
+		}
+
+		return $existing_files + $new_files > ($is_message ? $config['max_attachments_pm'] : $config['max_attachments']);
 	}
 
 	/**

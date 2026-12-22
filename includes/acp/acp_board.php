@@ -286,8 +286,6 @@ class acp_board
 						'max_quote_depth'       => ['lang' => 'QUOTE_DEPTH_LIMIT',      'validate' => 'int:-1:9',   'type' => 'text:4:4', 'explain' => true],
 						'max_spoiler_depth'     => ['lang' => 'SPOILER_DEPTH_LIMIT',    'validate' => 'int:-1:9',   'type' => 'text:4:4', 'explain' => true],
 						'max_post_imgs'         => ['lang' => 'MAX_POST_IMGS',          'validate' => 'int:0',      'type' => 'text:5:4', 'explain' => true],
-						'max_post_img_width'    => ['lang' => 'MAX_POST_IMG_WIDTH', 'validate' => 'int:0',      'type' => 'text:5:4', 'explain' => true, 'append' => ' ' . $user->lang['PIXEL']],
-						'max_post_img_height'   => ['lang' => 'MAX_POST_IMG_HEIGHT',    'validate' => 'int:0',      'type' => 'text:5:4', 'explain' => true, 'append' => ' ' . $user->lang['PIXEL']],
 						'posting_topic_review'  => ['lang' => 'POSTING_TOPIC_REVIEW',   'validate' => 'bool',       'type' => 'radio:yes_no', 'explain' => false],
 
 						'legend3'                           => 'QUICK_REPLY',
@@ -329,8 +327,6 @@ class acp_board
 						'max_sig_font_size'     => ['lang' => 'MAX_SIG_FONT_SIZE',      'validate' => 'int:0',  'type' => 'text:5:4', 'explain' => true, 'append' => ' %'],
 						'max_sig_smilies'       => ['lang' => 'MAX_SIG_SMILIES',        'validate' => 'int:0',  'type' => 'text:5:4', 'explain' => true],
 						'max_sig_imgs'          => ['lang' => 'MAX_SIG_IMGS',           'validate' => 'int:0',  'type' => 'text:5:4', 'explain' => true],
-						'max_sig_img_width'     => ['lang' => 'MAX_SIG_IMG_WIDTH',      'validate' => 'int:0',  'type' => 'text:5:4', 'explain' => true, 'append' => ' ' . $user->lang['PIXEL']],
-						'max_sig_img_height'    => ['lang' => 'MAX_SIG_IMG_HEIGHT', 'validate' => 'int:0',  'type' => 'text:5:4', 'explain' => true, 'append' => ' ' . $user->lang['PIXEL']],
 
 						'legend3'               => 'ACP_SUBMIT_CHANGES',
 					]

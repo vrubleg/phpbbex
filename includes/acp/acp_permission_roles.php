@@ -71,29 +71,28 @@ class acp_permission_roles
 			'L_EXPLAIN'     => $user->lang[$this->page_title . '_EXPLAIN'],
 		]);
 
+		if (in_array($action, ['remove', 'edit', 'move_up', 'move_down'], true))
+		{
+			$sql = 'SELECT *
+				FROM ' . ACL_ROLES_TABLE . '
+				WHERE role_id = ' . $role_id . "
+					AND role_type = '" . $db->sql_escape($permission_type) . "'";
+			$result = $db->sql_query($sql);
+			$role_row = $db->sql_fetchrow($result);
+			$db->sql_freeresult($result);
+
+			if (!$role_row)
+			{
+				trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
+			}
+		}
+
 		// Take action... admin submitted something
 		if ($submit || $action == 'remove')
 		{
 			switch ($action)
 			{
 				case 'remove':
-
-					if (!$role_id)
-					{
-						trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
-					}
-
-					$sql = 'SELECT *
-						FROM ' . ACL_ROLES_TABLE . '
-						WHERE role_id = ' . $role_id;
-					$result = $db->sql_query($sql);
-					$role_row = $db->sql_fetchrow($result);
-					$db->sql_freeresult($result);
-
-					if (!$role_row)
-					{
-						trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
-					}
 
 					if (confirm_box(true))
 					{
@@ -116,26 +115,6 @@ class acp_permission_roles
 				break;
 
 				case 'edit':
-					if (!$role_id)
-					{
-						trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
-					}
-
-					// Get role we edit
-					$sql = 'SELECT *
-						FROM ' . ACL_ROLES_TABLE . '
-						WHERE role_id = ' . $role_id;
-					$result = $db->sql_query($sql);
-					$role_row = $db->sql_fetchrow($result);
-					$db->sql_freeresult($result);
-
-					if (!$role_row)
-					{
-						trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
-					}
-
-				// no break;
-
 				case 'add':
 
 					if (!check_form_key($form_name))
@@ -146,6 +125,19 @@ class acp_permission_roles
 					$role_name = utf8_normalize_nfc(request_var('role_name', '', true));
 					$role_description = utf8_normalize_nfc(request_var('role_description', '', true));
 					$auth_settings = request_var('setting', ['' => 0]);
+
+					foreach ($auth_settings as $option => $setting)
+					{
+						if ($option === $permission_type || strpos($option, $permission_type) !== 0 || !isset($auth_admin->acl_options['id'][$option]))
+						{
+							unset($auth_settings[$option]);
+						}
+					}
+
+					if (!$auth_settings)
+					{
+						trigger_error('WRONG_PERMISSION_SETTING_FORMAT', E_USER_WARNING);
+					}
 
 					if (!$role_name)
 					{
@@ -219,84 +211,37 @@ class acp_permission_roles
 		switch ($action)
 		{
 			case 'add':
-
-				$options_from = request_var('options_from', 0);
-
-				$role_row = [
-					'role_name'         => utf8_normalize_nfc(request_var('role_name', '', true)),
-					'role_description'  => utf8_normalize_nfc(request_var('role_description', '', true)),
-					'role_type'         => $permission_type,
-				];
-
-				if ($options_from)
-				{
-					$sql = 'SELECT p.auth_option_id, p.auth_setting, o.auth_option
-						FROM ' . ACL_ROLES_DATA_TABLE . ' p, ' . ACL_OPTIONS_TABLE . ' o
-						WHERE o.auth_option_id = p.auth_option_id
-							AND p.role_id = ' . $options_from . '
-						ORDER BY p.auth_option_id';
-					$result = $db->sql_query($sql);
-
-					$auth_options = [];
-					while ($row = $db->sql_fetchrow($result))
-					{
-						$auth_options[$row['auth_option']] = $row['auth_setting'];
-					}
-					$db->sql_freeresult($result);
-				}
-				else
-				{
-					$sql = 'SELECT auth_option_id, auth_option
-						FROM ' . ACL_OPTIONS_TABLE . "
-						WHERE auth_option " . $db->sql_like_expression($permission_type . $db->any_char) . "
-							AND auth_option <> '{$permission_type}'
-						ORDER BY auth_option_id";
-					$result = $db->sql_query($sql);
-
-					$auth_options = [];
-					while ($row = $db->sql_fetchrow($result))
-					{
-						$auth_options[$row['auth_option']] = ACL_NO;
-					}
-					$db->sql_freeresult($result);
-				}
-
-			// no break;
-
 			case 'edit':
 
-				if ($action == 'edit')
+				$options_from = $role_id;
+				if ($action == 'add')
 				{
-					if (!$role_id)
-					{
-						trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
-					}
+					$options_from = request_var('options_from', 0);
+					$role_row = [
+						'role_name'         => utf8_normalize_nfc(request_var('role_name', '', true)),
+						'role_description'  => utf8_normalize_nfc(request_var('role_description', '', true)),
+						'role_type'         => $permission_type,
+					];
+				}
 
-					$sql = 'SELECT *
-						FROM ' . ACL_ROLES_TABLE . '
-						WHERE role_id = ' . $role_id;
-					$result = $db->sql_query($sql);
-					$role_row = $db->sql_fetchrow($result);
-					$db->sql_freeresult($result);
-
-					$sql = 'SELECT p.auth_option_id, p.auth_setting, o.auth_option
-						FROM ' . ACL_ROLES_DATA_TABLE . ' p, ' . ACL_OPTIONS_TABLE . ' o
+				$auth_options = [];
+				if ($options_from)
+				{
+					$sql = 'SELECT o.auth_option, p.auth_setting
+						FROM ' . ACL_ROLES_DATA_TABLE . ' p, ' . ACL_OPTIONS_TABLE . ' o, ' . ACL_ROLES_TABLE . ' r
 						WHERE o.auth_option_id = p.auth_option_id
-							AND p.role_id = ' . $role_id . '
-						ORDER BY p.auth_option_id';
+							AND r.role_id = p.role_id
+							AND r.role_id = ' . $options_from . "
+							AND r.role_type = '" . $db->sql_escape($permission_type) . "'
+							AND o.auth_option " . $db->sql_like_expression($permission_type . $db->any_char) . "
+						ORDER BY p.auth_option_id";
 					$result = $db->sql_query($sql);
 
-					$auth_options = [];
 					while ($row = $db->sql_fetchrow($result))
 					{
 						$auth_options[$row['auth_option']] = $row['auth_setting'];
 					}
 					$db->sql_freeresult($result);
-				}
-
-				if (!$role_row)
-				{
-					trigger_error($user->lang['NO_ROLE_SELECTED'] . adm_back_link($this->u_action), E_USER_WARNING);
 				}
 
 				$template->assign_vars([
@@ -357,7 +302,12 @@ class acp_permission_roles
 			case 'move_up':
 			case 'move_down':
 
-				$order = request_var('order', 0);
+				if (!check_link_hash(request_var('hash', ''), 'acp_permission_roles'))
+				{
+					trigger_error($user->lang['FORM_INVALID'] . adm_back_link($this->u_action), E_USER_WARNING);
+				}
+
+				$order = (int) $role_row['role_order'];
 				$order_total = $order * 2 + (($action == 'move_up') ? -1 : 1);
 
 				$sql = 'UPDATE ' . ACL_ROLES_TABLE . '
@@ -402,6 +352,7 @@ class acp_permission_roles
 		$result = $db->sql_query($sql);
 
 		$s_role_options = '';
+		$display_item_found = false;
 		while ($row = $db->sql_fetchrow($result))
 		{
 			$role_name = $user->lang[$row['role_name']] ?? $row['role_name'];
@@ -412,8 +363,8 @@ class acp_permission_roles
 
 				'U_EDIT'            => $this->u_action . '&amp;action=edit&amp;role_id=' . $row['role_id'],
 				'U_REMOVE'          => $this->u_action . '&amp;action=remove&amp;role_id=' . $row['role_id'],
-				'U_MOVE_UP'         => $this->u_action . '&amp;action=move_up&amp;order=' . $row['role_order'],
-				'U_MOVE_DOWN'       => $this->u_action . '&amp;action=move_down&amp;order=' . $row['role_order'],
+				'U_MOVE_UP'         => $this->u_action . '&amp;action=move_up&amp;role_id=' . $row['role_id'] . '&amp;hash=' . generate_link_hash('acp_permission_roles'),
+				'U_MOVE_DOWN'       => $this->u_action . '&amp;action=move_down&amp;role_id=' . $row['role_id'] . '&amp;hash=' . generate_link_hash('acp_permission_roles'),
 				'U_DISPLAY_ITEMS'   => ($row['role_id'] == $display_item) ? '' : $this->u_action . '&amp;display_item=' . $row['role_id'] . '#assigned_to',
 			]);
 
@@ -421,6 +372,7 @@ class acp_permission_roles
 
 			if ($display_item == $row['role_id'])
 			{
+				$display_item_found = true;
 				$template->assign_vars([
 					'L_ROLE_ASSIGNED_TO'    => sprintf($user->lang['ROLE_ASSIGNED_TO'], $role_name)]
 				);
@@ -432,7 +384,7 @@ class acp_permission_roles
 			'S_ROLE_OPTIONS'        => $s_role_options]
 		);
 
-		if ($display_item)
+		if ($display_item_found)
 		{
 			$template->assign_vars([
 				'S_DISPLAY_ROLE_MASK'   => true]
@@ -517,7 +469,10 @@ class acp_permission_roles
 
 		while ($row = $db->sql_fetchrow($result))
 		{
-			$auth_settings[$row['auth_option']] = $row['auth_setting'];
+			if (isset($auth_settings[$row['auth_option']]))
+			{
+				$auth_settings[$row['auth_option']] = $row['auth_setting'];
+			}
 		}
 		$db->sql_freeresult($result);
 

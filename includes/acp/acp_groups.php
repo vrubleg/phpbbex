@@ -305,9 +305,24 @@ class acp_groups
 						trigger_error($user->lang['FORM_INVALID'] . adm_back_link($this->u_action), E_USER_WARNING);
 					}
 
-					$group_name = utf8_normalize_nfc(request_var('group_name', '', true));
+					if (($group_row['group_type'] ?? GROUP_OPEN) == GROUP_SPECIAL)
+					{
+						$group_name = $group_row['group_name'];
+						$group_type = GROUP_SPECIAL;
+					}
+					else
+					{
+						$group_name = utf8_normalize_nfc(request_var('group_name', '', true));
+						$group_type = request_var('group_type', GROUP_FREE);
+
+						if ($group_type == GROUP_SPECIAL)
+						{
+							$error[] = $user->lang['GROUP_ERR_TYPE'];
+							$group_type = $group_row['group_type'] ?? GROUP_OPEN;
+						}
+					}
+
 					$group_desc = utf8_normalize_nfc(request_var('group_desc', '', true));
-					$group_type = request_var('group_type', GROUP_FREE);
 
 					$allow_desc_bbcode  = request_var('desc_parse_bbcode', false);
 					$allow_desc_urls    = request_var('desc_parse_urls', false);
@@ -513,7 +528,6 @@ class acp_groups
 					'GROUP_TYPE_OPEN'       => GROUP_OPEN,
 					'GROUP_TYPE_CLOSED'     => GROUP_CLOSED,
 					'GROUP_TYPE_HIDDEN'     => GROUP_HIDDEN,
-					'GROUP_TYPE_SPECIAL'    => GROUP_SPECIAL,
 
 					'GROUP_FREE'        => $type_free,
 					'GROUP_OPEN'        => $type_open,

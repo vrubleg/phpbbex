@@ -355,7 +355,6 @@ $lang = array_merge($lang, [
 	'GROUP_MEMBER'      => 'Memberships',
 	'GROUP_PENDING'     => 'Pending memberships',
 	'GROUP_NONMEMBER'   => 'Non-memberships',
-	'GROUP_DETAILS'     => 'Group details',
 
 	'NO_LEADER'     => 'No group leaderships',
 	'NO_MEMBER'     => 'No group memberships',

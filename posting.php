@@ -37,7 +37,8 @@ $preview    = isset($_POST['preview']);
 $save       = isset($_POST['save']);
 $load       = isset($_POST['load']);
 $cancel     = (isset($_POST['cancel']) && !isset($_POST['save']));
-$refresh    = (isset($_POST['add_file']) || isset($_POST['update_file']) || isset($_POST['delete_file']) || isset($_POST['full_editor']) || isset($_POST['cancel_unglobalise']) || $save || $load);
+$attachment_action = isset($_POST['add_file']) || isset($_POST['update_file']) || isset($_POST['delete_file']);
+$refresh    = $attachment_action || isset($_POST['full_editor']) || $save || $load;
 $submit     = isset($_POST['post']) && !$refresh && !$preview;
 
 $error = $post_data = [];
@@ -314,7 +315,7 @@ else
 
 $post_data['post_edit_locked']  = (isset($post_data['post_edit_locked'])) ? (int) $post_data['post_edit_locked'] : 0;
 $post_data['topic_time_limit']  = (isset($post_data['topic_time_limit'])) ? (($post_data['topic_time_limit']) ? (int) $post_data['topic_time_limit'] / 86400 : (int) $post_data['topic_time_limit']) : 0;
-$post_data['poll_length']       = (!empty($post_data['poll_length'])) ? (int) $post_data['poll_length'] / 86400 : 0;
+$post_data['poll_length']       = (int) ($post_data['poll_length'] ?? 0);
 $post_data['poll_start']        = (!empty($post_data['poll_start'])) ? (int) $post_data['poll_start'] : 0;
 $post_data['icon_id']           = (!isset($post_data['icon_id']) || in_array($mode, ['quote', 'reply']) || ($mode == 'edit' && $post_id != $post_data['topic_first_post_id'] && empty($post_data['post_subject']))) ? 0 : (int) $post_data['icon_id'];
 $post_data['poll_options']      = [];
@@ -381,11 +382,15 @@ foreach ($uninit as $var_name => $default_value)
 }
 unset($uninit);
 
-// Always check if the submitted attachment data is valid and belongs to the user.
-// Further down (especially in submit_post()) we do not check this again.
-$message_parser->get_submitted_attachment_data($post_data['poster_id']);
+$attachments_allowed = PHP_FILE_UPLOADS && $config['allow_attachments'] && $auth->acl_get('u_attach') && $auth->acl_get('f_attach', $forum_id);
+if ($attachments_allowed)
+{
+	$attachment_post_id = ($mode == 'edit') ? $post_id : 0;
+	$message_parser->get_submitted_attachment_data($post_data['poster_id'], $attachment_post_id);
+}
 
-if ($post_data['post_attachment'] && !$submit && !$refresh && !$preview && $mode == 'edit')
+// Preserve existing attachments when the editor cannot manage them.
+if ($post_data['post_attachment'] && $mode == 'edit' && (!$attachments_allowed || (!$submit && !$refresh && !$preview)))
 {
 	// Do not change to SELECT *
 	$sql = 'SELECT attach_id, is_orphan, attach_comment, real_filename
@@ -625,9 +630,29 @@ if ($load && ($mode == 'reply' || $mode == 'quote' || $mode == 'post') && $post_
 	load_drafts($topic_id, $forum_id);
 }
 
+// Changing a topic requires permission for both its current and requested types.
+$topic_types = [];
+if ($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_post_id']))
+{
+	$topic_types[POST_NORMAL] = 'POST_NORMAL';
+	if ($auth->acl_get('f_sticky', $forum_id))
+	{
+		$topic_types[POST_STICKY] = 'POST_STICKY';
+	}
+	if ($auth->acl_get('f_announce', $forum_id))
+	{
+		$topic_types[POST_ANNOUNCE] = 'POST_ANNOUNCEMENT';
+	}
+}
 
 if ($submit || $preview || $refresh)
 {
+	$form_key_valid = check_form_key('posting');
+	if (!$form_key_valid && ($submit || $preview || $attachment_action))
+	{
+		$error[] = $user->lang['FORM_INVALID'];
+	}
+
 	$post_data['topic_cur_post_id'] = request_var('topic_cur_post_id', 0);
 	$post_data['post_subject']      = utf8_normalize_nfc(request_var('subject', '', true));
 	$message_parser->message        = utf8_normalize_nfc(request_var('message', '', true));
@@ -635,10 +660,20 @@ if ($submit || $preview || $refresh)
 	$post_data['username']          = utf8_normalize_nfc(request_var('username', $post_data['username'], true));
 	$post_data['post_edit_reason']  = (!empty($_POST['edit_reason']) && $mode == 'edit' && $auth->acl_get('m_edit', $forum_id)) ? utf8_normalize_nfc(request_var('edit_reason', '', true)) : '';
 
-	$post_data['orig_topic_type']   = $post_data['topic_type'];
-	$post_data['topic_type']        = request_var('topic_type', (($mode != 'post') ? (int) $post_data['topic_type'] : POST_NORMAL));
-	$post_data['topic_time_limit']  = request_var('topic_time_limit', (($mode != 'post') ? (int) $post_data['topic_time_limit'] : 0));
-	$post_data['topic_priority']    = request_var('topic_priority', (($mode != 'post') ? (int) $post_data['topic_priority'] : 0));
+	if (isset($topic_types[$post_data['topic_type']]))
+	{
+		$topic_type = request_var('topic_type', (int) $post_data['topic_type']);
+		if (isset($topic_types[$topic_type]))
+		{
+			$post_data['topic_type'] = $topic_type;
+			$post_data['topic_time_limit'] = max(0, request_var('topic_time_limit', (int) $post_data['topic_time_limit']));
+			$post_data['topic_priority'] = request_var('topic_priority', (int) $post_data['topic_priority']);
+		}
+		else if ($mode == 'post' && in_array($topic_type, [POST_STICKY, POST_ANNOUNCE]))
+		{
+			$error[] = $user->lang[($topic_type == POST_STICKY) ? 'CANNOT_POST_STICKY' : 'CANNOT_POST_ANNOUNCE'];
+		}
+	}
 
 	if ($config['enable_topic_icons'])
 	{
@@ -678,7 +713,7 @@ if ($submit || $preview || $refresh)
 	// Delete Poll
 	if ($poll_delete && $mode == 'edit' && $post_id == $post_data['topic_first_post_id'] && sizeof($post_data['poll_options']) && $auth->acl_get('f_poll', $forum_id))
 	{
-		if ($submit && check_form_key('posting'))
+		if ($submit && $form_key_valid)
 		{
 			$sql = 'DELETE FROM ' . POLL_OPTIONS_TABLE . "
 				WHERE topic_id = {$topic_id}";
@@ -711,7 +746,7 @@ if ($submit || $preview || $refresh)
 	else
 	{
 		$post_data['poll_title']        = utf8_normalize_nfc(request_var('poll_title', '', true));
-		$post_data['poll_length']       = request_var('poll_length', 0);
+		$post_data['poll_length']       = request_var('poll_length', 0) * 86400;
 		$post_data['poll_option_text']  = utf8_normalize_nfc(request_var('poll_option_text', '', true));
 		$post_data['poll_max_options']  = request_var('poll_max_options', 1);
 		$post_data['poll_vote_change']  = ($auth->acl_get('f_votechg', $forum_id) && $auth->acl_get('f_vote', $forum_id) && isset($_POST['poll_vote_change'])) ? 1 : 0;
@@ -733,13 +768,19 @@ if ($submit || $preview || $refresh)
 	}
 
 	// Apply attachment changes before calculating the new message hash.
-	$message_parser->parse_attachments('fileupload', $mode, $forum_id, $submit, $preview, $refresh);
+	if ($attachments_allowed && $form_key_valid)
+	{
+		$message_parser->parse_attachments('fileupload', $attachment_post_id, $forum_id, $submit, $preview, $refresh);
+	}
 
 	$new_message_hash = md5($message_parser->message);
 	$new_subject_hash = md5($post_data['post_subject']);
 
-	// Save message for posts merging
-	$addon_for_merge = $message_parser->message;
+	// Keep the unparsed reply so it can be parsed together with the previous post.
+	if (($mode == 'reply' || $mode == 'quote') && (!$user->data['is_registered'] || request_var('do_merge', false)))
+	{
+		$merge_text = $message_parser->message;
+	}
 
 	// If the hash has changed, the post was edited while we were editing it.
 	// Notify and show user the changed post
@@ -863,12 +904,6 @@ if ($submit || $preview || $refresh)
 		}
 	}
 
-	// check form
-	if (($submit || $preview) && !check_form_key('posting'))
-	{
-		$error[] = $user->lang['FORM_INVALID'];
-	}
-
 	// Parse subject
 	if (!$preview && !$refresh && utf8_clean_string($post_data['post_subject']) === '' && ($mode == 'post' || ($mode == 'edit' && $post_data['topic_first_post_id'] == $post_id)))
 	{
@@ -944,40 +979,6 @@ if ($submit || $preview || $refresh)
 	else
 	{
 		$poll = [];
-	}
-
-	// Check topic type
-	if ($post_data['topic_type'] != POST_NORMAL && ($mode == 'post' || ($mode == 'edit' && $post_data['topic_first_post_id'] == $post_id)))
-	{
-		switch ($post_data['topic_type'])
-		{
-			case POST_ANNOUNCE:
-				$auth_option = 'f_announce';
-			break;
-
-			case POST_STICKY:
-				$auth_option = 'f_sticky';
-			break;
-
-			default:
-				$auth_option = '';
-			break;
-		}
-
-		if (!$auth->acl_get($auth_option, $forum_id))
-		{
-			// There is a special case where a user edits his post whereby the topic type got changed by an admin/mod.
-			// Another case would be a mod not having sticky permissions for example but edit permissions.
-			if ($mode == 'edit')
-			{
-				// To prevent non-authed users messing around with the topic type we reset it to the original one.
-				$post_data['topic_type'] = $post_data['orig_topic_type'];
-			}
-			else
-			{
-				$error[] = $user->lang['CANNOT_POST_' . str_replace('F_', '', strtoupper($auth_option))];
-			}
-		}
 	}
 
 	if (sizeof($message_parser->warn_msg))
@@ -1065,7 +1066,15 @@ if ($submit || $preview || $refresh)
 			$data['topic_replies'] = $post_data['topic_replies'];
 		}
 
-		require_once(PHPBB_ROOT_PATH . 'includes/posts_merging.php');
+		if ($mode == 'quote')
+		{
+			$mode = 'reply';
+		}
+
+		if (isset($merge_text))
+		{
+			$data['merge_text'] = $merge_text;
+		}
 
 		// Only return the username when it is either a guest posting or we are editing a post and
 		// the username was supplied; otherwise post_data might hold the data of the post that is
@@ -1092,14 +1101,12 @@ if ($submit || $preview || $refresh)
 			}
 		}
 
-		if ($config['enable_post_confirm'] && !$user->data['is_registered'] && (isset($captcha) && $captcha->is_solved() === true) && ($mode == 'post' || $mode == 'reply' || $mode == 'quote'))
+		if ($config['enable_post_confirm'] && !$user->data['is_registered'] && (isset($captcha) && $captcha->is_solved() === true) && ($mode == 'post' || $mode == 'reply'))
 		{
 			$captcha->reset();
 		}
 
-		// Check the permissions for post approval.
-		// Moderators must go through post approval like ordinary users.
-		if ((!$auth->acl_get('f_noapprove', $data['forum_id']) && empty($data['force_approved_state'])) || (isset($data['force_approved_state']) && !$data['force_approved_state']))
+		if (!$auth->acl_get('f_noapprove', $data['forum_id']))
 		{
 			meta_refresh(10, $redirect_url);
 			$message = ($mode == 'edit') ? $user->lang['POST_EDITED_MOD'] : $user->lang['POST_STORED_MOD'];
@@ -1157,7 +1164,7 @@ if (!sizeof($error) && $preview)
 
 		if ($post_data['poll_length'])
 		{
-			$poll_end = ($post_data['poll_length'] * 86400) + ($post_data['poll_start'] ?: time());
+			$poll_end = ($post_data['poll_start'] ?: time()) + $post_data['poll_length'];
 		}
 
 		$template->assign_vars([
@@ -1248,7 +1255,7 @@ if ($mode == 'quote' && !$submit && !$preview && !$refresh)
 	}
 }
 
-$attachment_data = $message_parser->attachment_data;
+$attachment_data = $attachments_allowed ? $message_parser->attachment_data : [];
 $filename_data = $message_parser->filename_data;
 $post_data['post_text'] = $message_parser->message;
 
@@ -1280,12 +1287,22 @@ generate_smilies();
 // Generate inline attachment select box
 posting_gen_inline_attachments($attachment_data);
 
-// Do show topic type selection only in first post.
-$topic_type_toggle = false;
-
-if ($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_post_id']))
+$topic_type_toggle = sizeof($topic_types) > 1 && isset($topic_types[$post_data['topic_type']]);
+if ($topic_type_toggle)
 {
-	$topic_type_toggle = posting_gen_topic_types($forum_id, $post_data['topic_type']);
+	foreach ($topic_types as $value => $lang)
+	{
+		$template->assign_block_vars('topic_type', [
+			'VALUE'        => $value,
+			'S_CHECKED'    => ($post_data['topic_type'] == $value) ? ' checked="checked"' : '',
+			'L_TOPIC_TYPE' => $user->lang[$lang],
+		]);
+	}
+
+	$template->assign_vars([
+		'S_TOPIC_TYPE_STICKY'   => isset($topic_types[POST_STICKY]),
+		'S_TOPIC_TYPE_ANNOUNCE' => isset($topic_types[POST_ANNOUNCE]),
+	]);
 }
 
 // Don't show icon selection if not first message and subject is empty.
@@ -1363,10 +1380,9 @@ if (isset($captcha) && $captcha->is_solved() !== false)
 	$s_hidden_fields .= build_hidden_fields($captcha->get_hidden_fields());
 }
 
-$form_enctype = (!PHP_FILE_UPLOADS || !$config['allow_attachments'] || !$auth->acl_get('u_attach') || !$auth->acl_get('f_attach', $forum_id)) ? '' : ' enctype="multipart/form-data"';
 add_form_key('posting');
 
-$s_do_merge_allowed = $user->data['is_registered'] && ($mode == 'reply' || $mode == 'quote') && $post_data['topic_last_poster_id'] == $user->data['user_id'] && ($auth->acl_get('f_noapprove', $forum_id) || $auth->acl_get('m_approve', $forum_id));
+$s_do_merge_allowed = $user->data['is_registered'] && ($mode == 'reply' || $mode == 'quote') && $post_data['topic_last_poster_id'] == $user->data['user_id'] && $auth->acl_get('f_noapprove', $forum_id);
 $s_do_merge_checked = $s_do_merge_allowed && (($submit || $preview || $refresh) ? request_var('do_merge', false) : (($post_data['topic_first_post_id'] != $post_data['topic_last_post_id']) && ($current_time - $post_data['topic_last_post_time'] < intval($config['merge_interval']) * 3600)));
 
 $allowed_extension_sizes = get_allowed_extension_sizes($forum_id);
@@ -1422,7 +1438,7 @@ $template->assign_vars([
 	'S_TYPE_TOGGLE'             => $topic_type_toggle,
 	'S_SAVE_ALLOWED'            => (($auth->acl_get('f_post', $forum_id) || $auth->acl_get('f_reply', $forum_id)) && $user->data['is_registered'] && $mode != 'edit'),
 	'S_HAS_DRAFTS'              => (($auth->acl_get('f_post', $forum_id) || $auth->acl_get('f_reply', $forum_id)) && $user->data['is_registered'] && $post_data['has_drafts']),
-	'S_FORM_ENCTYPE'            => $form_enctype,
+	'S_FORM_ENCTYPE'            => $attachments_allowed ? ' enctype="multipart/form-data"' : '',
 
 	'S_FIRST_POST_SHOW_ALLOWED' => $user->data['is_registered'] && ($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_post_id'])),
 	'S_FIRST_POST_SHOW_CHECKED' => ($first_post_show_checked) ? ' checked="checked"' : '',
@@ -1464,15 +1480,12 @@ if (($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_
 		'POLL_TITLE'            => $post_data['poll_title'] ?? '',
 		'POLL_OPTIONS'          => (!empty($post_data['poll_options'])) ? implode("\n", $post_data['poll_options']) : '',
 		'POLL_MAX_OPTIONS'      => (isset($post_data['poll_max_options'])) ? (int) $post_data['poll_max_options'] : 1,
-		'POLL_LENGTH'           => $post_data['poll_length'],
+		'POLL_LENGTH'           => (int) ceil($post_data['poll_length'] / 86400),
 	]);
 }
 
-// Show attachment box for adding attachments if true
-$allowed = ($auth->acl_get('f_attach', $forum_id) && $auth->acl_get('u_attach') && $config['allow_attachments'] && $form_enctype);
-
 // Attachment entry
-posting_gen_attachment_entry($attachment_data, $filename_data, $allowed);
+posting_gen_attachment_entry($attachment_data, $filename_data, $attachments_allowed);
 
 // Output page ...
 page_header($page_title, false);

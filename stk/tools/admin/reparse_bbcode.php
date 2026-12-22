@@ -23,25 +23,9 @@ class reparse_bbcode
 	var $message_parser = null;
 
 	/**
-	* The poll parser object
-	*/
-	var $poll_parser = null;
-
-	/**
-	* Variable to store poll data
-	*/
-	var $poll = [];
-
-	/**
 	* Contains the entry that is currently being reparsed
 	*/
 	var $data = [];
-
-	/**
-	 * The total number of posts when the "reparseall" flag is set
-	 * @var integer
-	 */
-	var $max = 0;
 
 	/**
 	* BBCode options
@@ -71,7 +55,6 @@ class reparse_bbcode
 				'legend1'           => 'REPARSE_BBCODE',
 				'reparseids'        => ['lang'  => 'REPARSE_POST_IDS', 'type' => 'textarea:3:255', 'explain' => 'true'],
 				'reparsepms'        => ['lang' => 'REPARSE_PM_IDS', 'type' => 'textarea:3:255', 'explain' => 'true'],
-				'reparseall'        => ['lang' => 'REPARSE_ALL', 'type' => 'checkbox', 'explain' => true],
 			],
 		];
 	}
@@ -81,24 +64,21 @@ class reparse_bbcode
 	*/
 	function run_tool()
 	{
-		global $cache, $config, $db, $user;
+		global $db, $user;
 		// Prevent some errors from missing language strings.
 		$user->add_lang('posting');
 
 		// Define some vars that we'll need
-		$last_batch         = false;
 		$reparse_id         = request_var('reparseids', '');
 		$reparse_pm_id      = request_var('reparsepms', '');
 		$mode               = request_var('mode', BBCODE_REPARSE_POSTS);
 		$step               = request_var('step', 0);
-		$start              = $step * $this->step_size;
-		$cnt                = 0;
 
 		// If post IDs or PM IDs were specified, we need to make sure the list is valid.
 		$reparse_posts = [];
 		$reparse_pms = [];
 
-		if (!empty($reparse_id))
+		if ($reparse_id !== '')
 		{
 			$reparse_posts = preg_split('#[,\s]+#', trim($reparse_id), -1, PREG_SPLIT_NO_EMPTY);
 
@@ -108,18 +88,9 @@ class reparse_bbcode
 			}
 
 			$reparse_posts = array_map('intval', $reparse_posts);
-
-			$cache->put('_stk_reparse_posts', $reparse_posts);
-		}
-		else if ($mode == BBCODE_REPARSE_POSTS)
-		{
-			if (($result = $cache->get('_stk_reparse_posts')) !== false)
-			{
-				$reparse_posts = $result;
-			}
 		}
 
-		if (!empty($reparse_pm_id))
+		if ($reparse_pm_id !== '')
 		{
 			$reparse_pms = preg_split('#[,\s]+#', trim($reparse_pm_id), -1, PREG_SPLIT_NO_EMPTY);
 
@@ -129,244 +100,89 @@ class reparse_bbcode
 			}
 
 			$reparse_pms = array_map('intval', $reparse_pms);
-
-			$cache->put('_stk_reparse_pms', $reparse_pms);
-		}
-		else if ($mode == BBCODE_REPARSE_PMS)
-		{
-			if (($result = $cache->get('_stk_reparse_pms')) !== false)
-			{
-				$reparse_pms = $result;
-			}
 		}
 
 		// The message parser
 		require_once(PHPBB_ROOT_PATH . 'includes/message_parser.php');
 
-		// Posting helper functions
-		if ($mode == BBCODE_REPARSE_POSTS)
+		// Explicit IDs are handled in this request, without starting a board-wide pass.
+		if ($reparse_posts || $reparse_pms)
 		{
-			require_once(PHPBB_ROOT_PATH . 'includes/functions_posting.php');
-		}
-
-		// PM helper function
-		if ($mode == BBCODE_REPARSE_PMS)
-		{
-			require_once(PHPBB_ROOT_PATH . 'includes/functions_privmsgs.php');
-		}
-
-		// Greb our batch
-		$bitfield = empty($_REQUEST['reparseall']);
-
-		// The MSSQL DBMS doesn't break correctly out of the loop
-		// when it is finished reparsing the last post. Therefore
-		// we'll have to find out manually whether the tool is
-		// finished, and if not how many objects it can select
-		// if ($this->step_size * $step > 'maxrows')
-		// #62822
-
-		// First the easiest, the user selected certain posts/pms
-		if (!empty($reparse_posts) || !empty($reparse_pms))
-		{
-			$this->step_size = (!empty($reparse_posts)) ? sizeof($reparse_posts) : sizeof($reparse_pms);
-
-			// This is always done in one go
-			$last_batch = true;
-		}
-		else
-		{
-			// Get the total
-			$this->max = request_var('rowsmax', 0);
-			if ($this->max == 0)
+			foreach (array_unique($reparse_posts) as $post_id)
 			{
-				switch ($mode)
-				{
-					case BBCODE_REPARSE_POSTS :
-						$ccol = 'post_id';
-						$ctab = POSTS_TABLE;
-						$bbf  = 'bbcode_bitfield';
-					break;
-
-					case BBCODE_REPARSE_PMS:
-						$ccol = 'msg_id';
-						$ctab = PRIVMSGS_TABLE;
-						$bbf  = 'bbcode_bitfield';
-					break;
-
-					case BBCODE_REPARSE_SIGS:
-						$ccol = 'user_id';
-						$ctab = USERS_TABLE;
-						$bbf  = 'user_sig_bbcode_bitfield';
-					break;
-				}
-
-				$sql_where = ($bitfield === false) ? '' : "WHERE {$bbf} <> ''";
-
-				$sql = "SELECT COUNT({$ccol}) AS cnt
-					FROM {$ctab}
-					{$sql_where}";
-				$result     = $db->sql_query($sql);
-				$this->max  = $db->sql_fetchfield('cnt', false, $result);
-				$db->sql_freeresult($result);
+				$this->_reparse_post($post_id);
 			}
 
-			// Change step_size if needed
-			if ($start + $this->step_size > $this->max)
+			foreach (array_unique($reparse_pms) as $msg_id)
 			{
-				$this->step_size = $this->max - $start;
-
-				// Make sure that the loop is finished
-				$last_batch = true;
+				$this->_reparse_pm($msg_id);
 			}
+
+			trigger_error($user->lang['REPARSE_BBCODE_COMPLETE']);
 		}
 
 		switch ($mode)
 		{
-			case BBCODE_REPARSE_POSTS :
-				$sql_ary = [
-					'SELECT'    => 'f.forum_id, f.enable_indexing,
-									p.post_id, p.poster_id, p.icon_id, p.post_text, p.post_subject, p.post_username, p.post_time, p.bbcode_uid, p.enable_sig, p.post_edit_locked, p.enable_bbcode, p.enable_magic_url, p.enable_smilies, p.post_attachment,
-									t.topic_id, t.topic_replies, t.topic_replies_real, t.topic_first_post_id, t.topic_last_post_id, t.topic_type, t.topic_priority, t.topic_status, t.topic_title, t.poll_title, t.topic_time_limit, t.poll_start, t.poll_length, t.poll_max_options, t.poll_last_vote, t.poll_vote_change, t.poll_show_voters,
-									u.username',
-					'FROM'      => [
-						FORUMS_TABLE    => 'f',
-						POSTS_TABLE     => 'p',
-						TOPICS_TABLE    => 't',
-						USERS_TABLE     => 'u',
-					],
-					'WHERE'     => (($bitfield) ? "p.bbcode_bitfield <> '' AND " : '') . 't.topic_id = p.topic_id AND u.user_id = p.poster_id AND f.forum_id = t.forum_id' . (sizeof($reparse_posts) ? ' AND ' . $db->sql_in_set('p.post_id', $reparse_posts) : ''),
-				];
+			case BBCODE_REPARSE_POSTS:
+				$table = POSTS_TABLE;
+				$id_column = 'post_id';
 			break;
 
-			case BBCODE_REPARSE_PMS :
-				$sql_ary = [
-					'SELECT'    => 'pm.*, u.username AS author_name',
-					'FROM'      => [
-						PRIVMSGS_TABLE  => 'pm',
-						USERS_TABLE     => 'u',
-					],
-					'WHERE'     => (($bitfield) ? "pm.bbcode_bitfield <> '' AND " : '') . 'u.user_id = pm.author_id' . (sizeof($reparse_pms) ? ' AND ' . $db->sql_in_set('pm.msg_id', $reparse_pms) : ''),
-				];
+			case BBCODE_REPARSE_PMS:
+				$table = PRIVMSGS_TABLE;
+				$id_column = 'msg_id';
 			break;
 
-			case BBCODE_REPARSE_SIGS :
-				$sql_ary = [
-					'SELECT'    => 'u.*',
-					'FROM'      => [
-						USERS_TABLE => 'u',
-					],
-					'WHERE'     => ($bitfield) ? "u.user_sig_bbcode_bitfield <> ''" : '',
-				];
+			case BBCODE_REPARSE_SIGS:
+				$table = USERS_TABLE;
+				$id_column = 'user_id';
 			break;
+
+			default:
+				trigger_error('NO_MODE', E_USER_ERROR);
 		}
-		$sql    = $db->sql_build_query('SELECT', $sql_ary);
-		$result = $db->sql_query_limit($sql, $this->step_size, $start);
+
+		$curr_id = request_var('after_id', 0);
+		$sql = "SELECT $id_column FROM $table
+			WHERE $id_column > " . $curr_id .
+			(($mode == BBCODE_REPARSE_SIGS) ? " AND user_sig <> ''" : '') . "
+			ORDER BY $id_column";
+		$result = $db->sql_query_limit($sql, $this->step_size);
 		$batch  = $db->sql_fetchrowset($result);
 		$db->sql_freeresult($result);
 
-		// User object used to store a second user object used when parsing signatures. (#62451)
-		$_user2 = new phpbb_user();
-
 		// Walk through the batch
-		foreach ($batch as $this->data)
+		foreach ($batch as $row)
 		{
-			// The flags for signatures are hidden inside the user options.
-			if ($mode == BBCODE_REPARSE_SIGS)
-			{
-				// Set the options
-				$this->data['enable_bbcode']    = $_user2->optionget('sig_bbcode', $this->data['user_options']);
-				$this->data['enable_magic_url'] = $_user2->optionget('sig_links', $this->data['user_options']);
-				$this->data['enable_smilies']   = $_user2->optionget('sig_smilies', $this->data['user_options']);
-			}
-
-			// Update the post flags
-			$this->flags['enable_bbcode']       = ($config['allow_bbcode']) ? $this->data['enable_bbcode'] : false;
-			$this->flags['enable_magic_url']    = ($config['allow_post_links']) ? $this->data['enable_magic_url'] : false;
-			$this->flags['enable_smilies']      = (bool) $this->data['enable_smilies'];
-			$this->flags['img_status']          = (bool) $config['allow_bbcode'];
-			$this->flags['flash_status']        = ($config['allow_bbcode'] && $config['allow_post_flash']);
-			$this->flags['enable_urls']         = (bool) $config['allow_post_links'];
-
-			// Reparse them!
-			$pm_data = $post_data = $sig_data = [];
+			$curr_id = (int) $row[$id_column];
 			switch ($mode)
 			{
-				case BBCODE_REPARSE_POSTS :
-					// Setup the parser
-					$this->message_parser = new parse_message($this->data['post_text']);
-					unset($this->data['post_text']);
-
-					// Reparse the post
-					$this->_reparse_post($post_data);
-
-					// Set post_username
-					// post_username is either empty or contains guest username.
-					// If empty post username and if p.poster_id is not ANONYMOUS, use u.username else leave as it is.
-					// Bug #62889
-					$username = '';
-					if ($this->data['poster_id'] == ANONYMOUS)
-					{
-						$username = !empty($this->data['post_username']) ? trim($this->data['post_username']) : '';
-					}
-					else
-					{
-						$username = $this->data['username'];
-					}
-
-					// Re-submit the post through API
-					submit_post('reparse', $this->data['post_subject'], $username, $this->data['topic_type'], $this->poll, $post_data, true, true);
+				case BBCODE_REPARSE_POSTS:
+					$this->_reparse_post($curr_id);
 				break;
 
-				case BBCODE_REPARSE_PMS :
-					// Setup the parser
-					$this->message_parser = new parse_message($this->data['message_text']);
-					unset($this->data['post_text']);
-
-					// Reparse the pm
-					$this->_reparse_pm($pm_data);
-
-					// Re-submit the pm through the API
-					submit_pm('reparse', $this->data['message_subject'], $pm_data, false);
+				case BBCODE_REPARSE_PMS:
+					$this->_reparse_pm($curr_id);
 				break;
 
-				case BBCODE_REPARSE_SIGS :
-					// SEtup the parser
-					$this->message_parser = new parse_message($this->data['user_sig']);
-					unset($this->data['user_sig']);
-
-					// Reparse the sig
-					$this->_reparse_sig($sig_data);
-
-					// Insert back into the db
-					$sql = 'UPDATE ' . USERS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $sig_data) . '
-						WHERE user_id = ' . (int) $this->data['user_id'];
-					$db->sql_query($sql);
+				case BBCODE_REPARSE_SIGS:
+					$this->_reparse_sig($curr_id);
 				break;
 			}
-
-			// Unset some vars so the next round starts clean
-			$this->message_parser   = null;
-			$this->poll_parser      = null;
-			unset($this->poll, $post_data, $pm_data);
-			$this->flags = array_fill_keys(array_keys($this->flags), false);
 		}
 
-		// Finished?
-		if ($last_batch && $mode == BBCODE_REPARSE_SIGS)
+		if (sizeof($batch) < $this->step_size)
 		{
-			// Done!
-			$cache->destroy('_stk_reparse_posts');
-			$cache->destroy('_stk_reparse_pms');
-			trigger_error($user->lang['REPARSE_BBCODE_COMPLETE']);
-		}
-		else if ($last_batch)
-		{
-			// Move to the next type
+			if ($mode == BBCODE_REPARSE_SIGS)
+			{
+				trigger_error($user->lang['REPARSE_BBCODE_COMPLETE']);
+			}
 			$this->_next_step(0, $mode, true);
 		}
-
-		// Next step
-		$this->_next_step($step, $mode);
+		else
+		{
+			$this->_next_step($step, $mode, false, $curr_id);
+		}
 	}
 
 	/**
@@ -374,25 +190,28 @@ class reparse_bbcode
 	* @param Integer $step The current step
 	* @param Integer $mode The current reparse mode
 	* @param Boolean $next_mode Move to the next reparse type
+	* @param Integer $after_id Last processed ID when continuing the current pass
 	*/
-	function _next_step($step, $mode, $next_mode = false)
+	function _next_step($step, $mode, $next_mode = false, $after_id = 0)
 	{
 		global $template, $user;
 
 		$_next_mode = ($next_mode === false) ? $mode : ++$mode;
 		$_next_step = ($next_mode === false) ? ++$step : 0;
-		$_rowsmax   = ($next_mode === false) ? $this->max : 0;
 
 		// Create the redirect params
 		$params = [
 			'c'         => 'admin',
 			't'         => 'reparse_bbcode',
-			'rowsmax'   => $_rowsmax,
 			'submit'    => true,
 			'mode'      => $_next_mode,
 			'step'      => $_next_step,
-			'reparseall'    => !empty($_REQUEST['reparseall']),
 		];
+
+		if ($after_id)
+		{
+			$params['after_id'] = $after_id;
+		}
 
 		meta_refresh(1, append_sid(STK_ROOT_PATH . 'index.php', $params));
 		$template->assign_var('U_BACK_TOOL', false);
@@ -407,196 +226,206 @@ class reparse_bbcode
 		}
 	}
 
+	function _set_parser_flags()
+	{
+		global $config;
+
+		$this->flags['enable_bbcode']       = $config['allow_bbcode'] && $this->data['enable_bbcode'];
+		$this->flags['enable_magic_url']    = $config['allow_post_links'] && $this->data['enable_magic_url'];
+		$this->flags['enable_smilies']      = $config['allow_smilies'] && $this->data['enable_smilies'];
+		$this->flags['img_status']          = (bool) $config['allow_bbcode'];
+		$this->flags['flash_status']        = $config['allow_bbcode'] && $config['allow_post_flash'];
+		$this->flags['enable_urls']         = (bool) $config['allow_post_links'];
+	}
+
 	/**
-	* This function will reparse all poll data
+	* Poll text shares the first post's UID and bitfield.
 	*/
-	function _reparse_poll()
+	function _reparse_poll_text($text, $bitfield)
+	{
+		$parser = new parse_message($text);
+		$parser->bbcode_uid = $this->message_parser->bbcode_uid;
+		$this->_clean_message($parser, $this->data['bbcode_uid']);
+		$errors = $parser->parse($this->flags['enable_bbcode'], $this->flags['enable_magic_url'], $this->flags['enable_smilies'], $this->flags['img_status'], false, false, $this->flags['enable_urls'], true, 'poll');
+		if ($errors)
+		{
+			return false;
+		}
+
+		$bitfield->merge(new bitfield($parser->bbcode_bitfield));
+		return $parser->message;
+	}
+
+	/**
+	* Prepare the text and parser fields shared by posts and private messages.
+	*/
+	function _reparse_message($text_column)
+	{
+		$this->_set_parser_flags();
+		$this->message_parser = new parse_message($this->data[$text_column]);
+		$this->_clean_message($this->message_parser, $this->data['bbcode_uid']);
+		$errors = $this->message_parser->parse($this->flags['enable_bbcode'], $this->flags['enable_magic_url'], $this->flags['enable_smilies'], $this->flags['img_status'], $this->flags['flash_status'], true, $this->flags['enable_urls']);
+		if ($errors)
+		{
+			return false;
+		}
+
+
+		return [
+			$text_column        => $this->message_parser->message,
+			'bbcode_uid'        => $this->message_parser->bbcode_uid,
+			'bbcode_bitfield'   => $this->message_parser->bbcode_bitfield,
+		];
+	}
+
+	function _reparse_pm($msg_id)
 	{
 		global $db;
 
-		// Setup the poll parser
-		$this->poll_parser = new parse_message($this->data['poll_title']);
-		$this->poll_parser->bbcode_uid = $this->message_parser->bbcode_uid;
-
-		// Clean the poll title
-		$this->_clean_message($this->poll_parser);
-
-		// Parse the title
-		$this->poll_parser->parse($this->flags['enable_bbcode'], $this->flags['enable_magic_url'], $this->flags['enable_smilies'], $this->flags['img_status'], $this->flags['flash_status'], true, $this->flags['enable_urls']);
-		// tmp var
-		$poll_title = $this->poll_parser->message;
-
-		// Fetch the options
-		$poll_options = [];
-		$sql    = 'SELECT poll_option_id, poll_option_text
-			FROM ' . POLL_OPTIONS_TABLE . '
-			WHERE topic_id = ' . (int) $this->data['topic_id'] . '
-				ORDER BY poll_option_id';
+		$db->sql_transaction('begin');
+		$sql = 'SELECT message_text, bbcode_uid, enable_bbcode, enable_magic_url, enable_smilies
+			FROM ' . PRIVMSGS_TABLE . '
+			WHERE msg_id = ' . (int) $msg_id . ' FOR UPDATE';
 		$result = $db->sql_query($sql);
-		while ($option = $db->sql_fetchrow($result))
-		{
-			$this->poll_parser->message = $option['poll_option_text'];
-			$this->_clean_message($this->poll_parser);
-			$poll_options[$option['poll_option_id']] = $this->poll_parser->message;
-		}
+		$this->data = $db->sql_fetchrow($result);
 		$db->sql_freeresult($result);
 
-		// Fill the poll array
-		$this->poll = [
-			'poll_title'        => $poll_title,
-			'poll_length'       => $this->data['poll_length'] / 86400,
-			'poll_max_options'  => $this->data['poll_max_options'],
-			'poll_option_text'  => implode("\n", $poll_options),
-			'poll_start'        => $this->data['poll_start'],
-			'poll_last_vote'    => $this->data['poll_last_vote'],
-			'poll_vote_change'  => $this->data['poll_vote_change'],
-			'poll_show_voters'  => $this->data['poll_show_voters'],
-			'enable_bbcode'     => $this->flags['enable_bbcode'],
-			'enable_urls'       => $this->flags['enable_magic_url'],
-			'enable_smilies'    => $this->flags['enable_smilies'],
-			'img_status'        => $this->flags['img_status'],
-		];
-
-		// Parse the poll
-		$this->poll_parser->parse_poll($this->poll);
-	}
-
-	/**
-	* Reparse the current private message
-	* @param Array &$pm_data Array that will be filled with the reparsed pm data
-	*/
-	function _reparse_pm(&$pm_data)
-	{
-		// Clean it
-		$this->_clean_message($this->message_parser);
-
-		// Reparse
-		$this->message_parser->parse($this->flags['enable_bbcode'], $this->flags['enable_magic_url'], $this->flags['enable_smilies'], $this->flags['img_status'], $this->flags['flash_status'], true, $this->flags['enable_urls']);
-
-		$pm_data = [
-			'msg_id'            => $this->data['msg_id'],
-			'from_user_id'      => $this->data['author_id'],
-			'from_user_ip'      => $this->data['author_ip'],
-			'from_username'     => $this->data['author_name'],
-			'icon_id'           => $this->data['icon_id'],
-			'enable_sig'        => $this->data['enable_sig'],
-			'enable_bbcode'     => $this->flags['enable_bbcode'],
-			'enable_urls'       => $this->flags['enable_magic_url'],
-			'enable_smilies'    => $this->flags['enable_smilies'],
-			'img_status'        => $this->flags['img_status'],
-			'bbcode_bitfield'   => $this->message_parser->bbcode_bitfield,
-			'bbcode_uid'        => $this->message_parser->bbcode_uid,
-			'message'           => $this->message_parser->message,
-			'attachment_data'   => $this->message_parser->attachment_data,
-			'filename_data'     => $this->message_parser->filename_data,
-		];
-	}
-
-	/**
-	* Reparse the current post
-	* @param Array $post_data All data related to this post. Will be updated by this
-	*                         method.
-	*/
-	function _reparse_post(&$post_data)
-	{
-		global $db, $user;
-
-		// Some default variables that must be set
-		static $uninit = [];
-		if (empty($uninit))
+		if ($this->data)
 		{
-			$uninit = [
-				'post_attachment'   => 0,
-				'poster_id'         => $user->data['user_id'],
-				'enable_magic_url'  => 0,
-				'topic_status'      => 0,
-				'topic_type'        => POST_NORMAL,
-				'post_subject'      => '',
-				'topic_title'       => '',
-				'post_time'         => 0,
-				'notify'            => 0,
-				'notify_set'        => 0,
-			];
-		}
-
-		// Clean it
-		$this->_clean_message($this->message_parser);
-
-		// Attachments?
-		if ($this->data['post_attachment'] == 1)
-		{
-			// Fetch the attachments for this post
-			$sql = 'SELECT attach_id, is_orphan, attach_comment, real_filename
-				FROM ' . ATTACHMENTS_TABLE . '
-				WHERE post_msg_id = ' . (int) $this->data['post_id'] . '
-					AND in_message = 0
-					AND is_orphan = 0
-				ORDER BY filetime DESC';
-			$result = $db->sql_query($sql);
-			$this->message_parser->attachment_data = $db->sql_fetchrowset($result);
-			$db->sql_freeresult($result);
-		}
-
-		// Post has a poll?
-		if ($this->data['poll_title'] && $this->data['post_id'] == $this->data['topic_first_post_id'])
-		{
-			$this->_reparse_poll();
-		}
-
-		// Re-parse it
-		$this->message_parser->parse($this->flags['enable_bbcode'], $this->flags['enable_magic_url'], $this->flags['enable_smilies'], $this->flags['img_status'], $this->flags['flash_status'], true, $this->flags['enable_urls']);
-
-		// Consider the bbcode_bitfield required for the poll
-		if (!empty($this->poll_parser) && !empty($this->poll_parser->bbcode_bitfield))
-		{
-			$this->message_parser->bbcode_bitfield = base64_encode(base64_decode($this->poll_parser->bbcode_bitfield) | base64_decode($this->message_parser->bbcode_bitfield));
-		}
-
-		// Update the post data
-		$post_data = array_merge($this->data, $this->flags, [
-			'enable_urls'       => $this->flags['enable_magic_url'],
-			'bbcode_bitfield'   => $this->message_parser->bbcode_bitfield,
-			'bbcode_uid'        => $this->message_parser->bbcode_uid,
-			'message'           => $this->message_parser->message,
-			'attachment_data'   => $this->message_parser->attachment_data,
-			'filename_data'     => $this->message_parser->filename_data,
-		]);
-
-		// Need to adjust topic_time_limit here. Per bug #61155
-		$post_data['topic_time_limit'] = $post_data['topic_time_limit']/86400;
-
-		// Make sure this data is set
-		foreach ($uninit as $var_name => $default_value)
-		{
-			if (!isset($post_data[$var_name]))
+			$pm_data = $this->_reparse_message('message_text');
+			if ($pm_data === false)
 			{
-				$post_data[$var_name] = $default_value;
+				$db->sql_transaction('rollback');
+				return;
+			}
+
+			$sql = 'UPDATE ' . PRIVMSGS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $pm_data) . '
+				WHERE msg_id = ' . (int) $msg_id;
+			$db->sql_query($sql);
+		}
+		$db->sql_transaction('commit');
+	}
+
+	function _reparse_post($post_id)
+	{
+		global $db;
+
+		$db->sql_transaction('begin');
+		$sql = 'SELECT p.post_id, p.post_text, p.post_subject, p.poster_id, p.bbcode_uid,
+				p.enable_bbcode, p.enable_magic_url, p.enable_smilies,
+				t.topic_id, t.topic_first_post_id, t.poll_title, f.forum_id, f.enable_indexing
+			FROM ' . POSTS_TABLE . ' p
+			JOIN ' . TOPICS_TABLE . ' t ON t.topic_id = p.topic_id
+			JOIN ' . FORUMS_TABLE . ' f ON f.forum_id = t.forum_id
+			WHERE p.post_id = ' . (int) $post_id . ' FOR UPDATE';
+		$result = $db->sql_query($sql);
+		$this->data = $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+		if (!$this->data)
+		{
+			$db->sql_transaction('commit');
+			return;
+		}
+
+		$post_data = $this->_reparse_message('post_text');
+		if ($post_data === false)
+		{
+			$db->sql_transaction('rollback');
+			return;
+		}
+
+		if ($this->data['post_id'] == $this->data['topic_first_post_id'] && $this->data['poll_title'] !== '')
+		{
+			$bitfield = new bitfield($post_data['bbcode_bitfield']);
+			$topic_id = (int) $this->data['topic_id'];
+			$title = $this->_reparse_poll_text($this->data['poll_title'], $bitfield);
+			if ($title === false || utf8_strlen($title) > 255)
+			{
+				$db->sql_transaction('rollback');
+				return;
+			}
+
+			$sql = 'SELECT poll_option_id, poll_option_text FROM ' . POLL_OPTIONS_TABLE . '
+				WHERE topic_id = ' . $topic_id . ' FOR UPDATE';
+			$result = $db->sql_query($sql);
+			$options = $db->sql_fetchrowset($result);
+			$db->sql_freeresult($result);
+
+			$changed_options = [];
+			foreach ($options as $option)
+			{
+				$text = $this->_reparse_poll_text($option['poll_option_text'], $bitfield);
+				if ($text === false)
+				{
+					$db->sql_transaction('rollback');
+					return;
+				}
+
+				if ($text !== $option['poll_option_text'])
+				{
+					$changed_options[(int) $option['poll_option_id']] = $text;
+				}
+			}
+
+			$sql = 'UPDATE ' . TOPICS_TABLE . " SET poll_title = '" . $db->sql_escape($title) . "'
+				WHERE topic_id = " . $topic_id;
+			$db->sql_query($sql);
+
+			foreach ($changed_options as $option_id => $text)
+			{
+				$sql = 'UPDATE ' . POLL_OPTIONS_TABLE . " SET poll_option_text = '" . $db->sql_escape($text) . "'
+					WHERE topic_id = " . $topic_id . ' AND poll_option_id = ' . $option_id;
+				$db->sql_query($sql);
+			}
+			$post_data['bbcode_bitfield'] = $bitfield->get_base64();
+		}
+
+		$sql = 'UPDATE ' . POSTS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $post_data) . '
+			WHERE post_id = ' . (int) $this->data['post_id'];
+		$db->sql_query($sql);
+		$db->sql_transaction('commit');
+
+		if ($this->data['enable_indexing'])
+		{
+			require_once(PHPBB_ROOT_PATH . 'includes/search/fulltext_mysql.php');
+			$search = new fulltext_mysql();
+			$search->index('edit', $this->data['post_id'], $this->message_parser->message, $this->data['post_subject'], $this->data['poster_id'], $this->data['forum_id']);
+		}
+	}
+
+	function _reparse_sig($user_id)
+	{
+		global $db, $user, $config;
+
+		$db->sql_transaction('begin');
+		$sql = 'SELECT user_sig, user_sig_bbcode_uid, user_options
+			FROM ' . USERS_TABLE . "
+			WHERE user_sig <> '' AND user_id = " . (int) $user_id . ' FOR UPDATE';
+		$result = $db->sql_query($sql);
+		$row = $db->sql_fetchrow($result);
+		$db->sql_freeresult($result);
+
+		if ($row)
+		{
+			$parser = new parse_message($row['user_sig']);
+			$this->_clean_message($parser, $row['user_sig_bbcode_uid']);
+			$enable_bbcode = $config['allow_sig_bbcode'] && $user->optionget('sig_bbcode', $row['user_options']);
+			$enable_urls = $config['allow_sig_links'] && $user->optionget('sig_links', $row['user_options']);
+			$enable_smilies = $config['allow_sig_smilies'] && $user->optionget('sig_smilies', $row['user_options']);
+			$errors = $parser->parse($enable_bbcode, $enable_urls, $enable_smilies, $config['allow_sig_img'], $config['allow_sig_flash'], true, $config['allow_sig_links'], true, 'sig');
+			if (!$errors && utf8_strlen($parser->message) <= 500)
+			{
+				$sig_data = [
+					'user_sig'                 => $parser->message,
+					'user_sig_bbcode_uid'      => $parser->bbcode_uid,
+					'user_sig_bbcode_bitfield' => $parser->bbcode_bitfield,
+				];
+				$sql = 'UPDATE ' . USERS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $sig_data) . '
+					WHERE user_id = ' . (int) $user_id;
+				$db->sql_query($sql);
 			}
 		}
-		unset($uninit);
-	}
-
-	/**
-	* Reparse the next signature in the batch
-	* @param Array $sig_data Array that will be filled with the reparsed data
-	*/
-	function _reparse_sig(&$sig_data)
-	{
-		// Change some entries in the data array
-		$this->data['bbcode_uid'] = $this->data['user_sig_bbcode_uid'];
-
-		// Clean the signature
-		$this->_clean_message($this->message_parser);
-
-		// Re-parse it
-		$this->message_parser->parse($this->flags['enable_bbcode'], $this->flags['enable_magic_url'], $this->flags['enable_smilies'], $this->flags['img_status'], $this->flags['flash_status'], true, $this->flags['enable_urls']);
-
-		// Build sig_data
-		$sig_data = [
-			'user_sig'                  => $this->message_parser->message,
-			'user_sig_bbcode_uid'       => $this->message_parser->bbcode_uid,
-			'user_sig_bbcode_bitfield'  => $this->message_parser->bbcode_bitfield,
-		];
+		$db->sql_transaction('commit');
 	}
 
 	/**
@@ -606,10 +435,10 @@ class reparse_bbcode
 	* should only be filled, no changes should be made before this call
 	* @param Object &$parser the parser object
 	*/
-	function _clean_message(&$parser)
+	function _clean_message(&$parser, $bbcode_uid)
 	{
 		// Format the content as if it where *INSIDE* the posting field.
-		$parser->decode_message($this->data['bbcode_uid']);
+		$parser->decode_message($bbcode_uid);
 		$message = html_entity_decode($parser->message,  ENT_COMPAT, 'UTF-8');
 
 		// Now we'll *request_var* the post
