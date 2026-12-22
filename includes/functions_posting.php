@@ -1635,6 +1635,88 @@ function prepare_post_merge(&$data, $subject, $current_time)
 }
 
 /**
+* Update attachment comments and associate new uploads with a post or private message.
+*/
+function submit_attachments($attachment_data, $post_msg_id, $topic_id, $poster_id, $in_message = false)
+{
+	global $db, $user;
+
+	$orphan_ids = $orphan_rows = [];
+	foreach ($attachment_data as $attach_row)
+	{
+		if ($attach_row['is_orphan'])
+		{
+			$orphan_ids[] = (int) $attach_row['attach_id'];
+		}
+	}
+
+	if ($orphan_ids)
+	{
+		$sql = 'SELECT attach_id, filesize, physical_filename
+			FROM ' . ATTACHMENTS_TABLE . '
+			WHERE ' . $db->sql_in_set('attach_id', $orphan_ids) . '
+				AND in_message = ' . (int) $in_message . '
+				AND is_orphan = 1
+				AND poster_id = ' . $user->data['user_id'];
+		$result = $db->sql_query($sql);
+		while ($row = $db->sql_fetchrow($result))
+		{
+			$orphan_rows[$row['attach_id']] = $row;
+		}
+		$db->sql_freeresult($result);
+	}
+
+	$space_taken = $files_added = 0;
+	foreach ($attachment_data as $attach_row)
+	{
+		$attach_id = (int) $attach_row['attach_id'];
+		if (!$attach_row['is_orphan'])
+		{
+			$sql = 'UPDATE ' . ATTACHMENTS_TABLE . "
+				SET attach_comment = '" . $db->sql_escape($attach_row['attach_comment']) . "'
+				WHERE attach_id = " . $attach_id . '
+					AND post_msg_id = ' . (int) $post_msg_id . '
+					AND in_message = ' . (int) $in_message . '
+					AND is_orphan = 0';
+			$db->sql_query($sql);
+			continue;
+		}
+
+		if (!isset($orphan_rows[$attach_id]) || !@file_exists(PHPBB_ROOT_PATH . UPLOADS_PATH . '/' . utf8_basename($orphan_rows[$attach_id]['physical_filename'])))
+		{
+			continue;
+		}
+
+		$attach_sql = [
+			'post_msg_id'       => $post_msg_id,
+			'topic_id'          => $topic_id,
+			'is_orphan'         => 0,
+			'poster_id'         => $poster_id,
+			'attach_comment'    => $attach_row['attach_comment'],
+		];
+
+		$sql = 'UPDATE ' . ATTACHMENTS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $attach_sql) . '
+			WHERE attach_id = ' . $attach_id . '
+				AND in_message = ' . (int) $in_message . '
+				AND is_orphan = 1
+				AND poster_id = ' . $user->data['user_id'];
+		$db->sql_query($sql);
+
+		if ($db->sql_affectedrows())
+		{
+			$space_taken += $orphan_rows[$attach_id]['filesize'];
+			$files_added++;
+		}
+	}
+
+	if ($space_taken && $files_added)
+	{
+		set_config_count('upload_dir_size', $space_taken, true);
+		set_config_count('num_files', $files_added, true);
+	}
+}
+
+/**
 * Save a topic, reply, merged reply or edit.
 */
 function submit_post($mode, $subject, $username, $topic_type, $poll, &$data, $update_message = true, $update_search_index = true)
@@ -2015,85 +2097,9 @@ function submit_post($mode, $subject, $username, $topic_type, $poll, &$data, $up
 		}
 	}
 
-	// Submit Attachments
 	if (!empty($data['attachment_data']) && $data['post_id'])
 	{
-		$space_taken = $files_added = 0;
-		$orphan_rows = [];
-
-		foreach ($data['attachment_data'] as $pos => $attach_row)
-		{
-			$orphan_rows[(int) $attach_row['attach_id']] = [];
-		}
-
-		if (sizeof($orphan_rows))
-		{
-			$sql = 'SELECT attach_id, filesize, physical_filename
-				FROM ' . ATTACHMENTS_TABLE . '
-				WHERE ' . $db->sql_in_set('attach_id', array_keys($orphan_rows)) . '
-					AND in_message = 0
-					AND is_orphan = 1
-					AND poster_id = ' . $user->data['user_id'];
-			$result = $db->sql_query($sql);
-
-			$orphan_rows = [];
-			while ($row = $db->sql_fetchrow($result))
-			{
-				$orphan_rows[$row['attach_id']] = $row;
-			}
-			$db->sql_freeresult($result);
-		}
-
-		foreach ($data['attachment_data'] as $pos => $attach_row)
-		{
-			if ($attach_row['is_orphan'] && !isset($orphan_rows[$attach_row['attach_id']]))
-			{
-				continue;
-			}
-
-			if (!$attach_row['is_orphan'])
-			{
-				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . "
-					SET attach_comment = '" . $db->sql_escape($attach_row['attach_comment']) . "'
-					WHERE attach_id = " . (int) $attach_row['attach_id'] . '
-						AND post_msg_id = ' . (int) $data['post_id'] . '
-						AND in_message = 0
-						AND is_orphan = 0';
-				$db->sql_query($sql);
-			}
-			else
-			{
-				// Associate the uploaded file with this post.
-				if (!@file_exists(PHPBB_ROOT_PATH . UPLOADS_PATH . '/' . utf8_basename($orphan_rows[$attach_row['attach_id']]['physical_filename'])))
-				{
-					continue;
-				}
-
-				$space_taken += $orphan_rows[$attach_row['attach_id']]['filesize'];
-				$files_added++;
-
-				$attach_sql = [
-					'post_msg_id'       => $data['post_id'],
-					'topic_id'          => $data['topic_id'],
-					'is_orphan'         => 0,
-					'poster_id'         => $poster_id,
-					'attach_comment'    => $attach_row['attach_comment'],
-				];
-
-				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $attach_sql) . '
-					WHERE attach_id = ' . $attach_row['attach_id'] . '
-						AND in_message = 0
-						AND is_orphan = 1
-						AND poster_id = ' . $user->data['user_id'];
-				$db->sql_query($sql);
-			}
-		}
-
-		if ($space_taken && $files_added)
-		{
-			set_config_count('upload_dir_size', $space_taken, true);
-			set_config_count('num_files', $files_added, true);
-		}
+		submit_attachments($data['attachment_data'], $data['post_id'], $data['topic_id'], $poster_id);
 	}
 
 	// Update the last post shown for the forum.

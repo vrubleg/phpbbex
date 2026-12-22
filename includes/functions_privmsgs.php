@@ -873,86 +873,9 @@ function submit_pm($mode, $subject, &$data, $put_in_outbox = true)
 		$db->sql_query($sql);
 	}
 
-	// Submit Attachments
 	if (!empty($data['attachment_data']) && $data['msg_id'])
 	{
-		$space_taken = $files_added = 0;
-		$orphan_rows = [];
-
-		foreach ($data['attachment_data'] as $pos => $attach_row)
-		{
-			$orphan_rows[(int) $attach_row['attach_id']] = [];
-		}
-
-		if (sizeof($orphan_rows))
-		{
-			$sql = 'SELECT attach_id, filesize, physical_filename
-				FROM ' . ATTACHMENTS_TABLE . '
-				WHERE ' . $db->sql_in_set('attach_id', array_keys($orphan_rows)) . '
-					AND in_message = 1
-					AND is_orphan = 1
-					AND poster_id = ' . $user->data['user_id'];
-			$result = $db->sql_query($sql);
-
-			$orphan_rows = [];
-			while ($row = $db->sql_fetchrow($result))
-			{
-				$orphan_rows[$row['attach_id']] = $row;
-			}
-			$db->sql_freeresult($result);
-		}
-
-		foreach ($data['attachment_data'] as $pos => $attach_row)
-		{
-			if ($attach_row['is_orphan'] && !isset($orphan_rows[$attach_row['attach_id']]))
-			{
-				continue;
-			}
-
-			if (!$attach_row['is_orphan'])
-			{
-				// update entry in db if attachment already stored in db and filespace
-				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . "
-					SET attach_comment = '" . $db->sql_escape($attach_row['attach_comment']) . "'
-					WHERE attach_id = " . (int) $attach_row['attach_id'] . '
-						AND post_msg_id = ' . (int) $data['msg_id'] . '
-						AND in_message = 1
-						AND is_orphan = 0';
-				$db->sql_query($sql);
-			}
-			else
-			{
-				// insert attachment into db
-				if (!@file_exists(PHPBB_ROOT_PATH . UPLOADS_PATH . '/' . utf8_basename($orphan_rows[$attach_row['attach_id']]['physical_filename'])))
-				{
-					continue;
-				}
-
-				$space_taken += $orphan_rows[$attach_row['attach_id']]['filesize'];
-				$files_added++;
-
-				$attach_sql = [
-					'post_msg_id'       => $data['msg_id'],
-					'topic_id'          => 0,
-					'is_orphan'         => 0,
-					'poster_id'         => $data['from_user_id'],
-					'attach_comment'    => $attach_row['attach_comment'],
-				];
-
-				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . ' SET ' . $db->sql_build_array('UPDATE', $attach_sql) . '
-					WHERE attach_id = ' . $attach_row['attach_id'] . '
-						AND in_message = 1
-						AND is_orphan = 1
-						AND poster_id = ' . $user->data['user_id'];
-				$db->sql_query($sql);
-			}
-		}
-
-		if ($space_taken && $files_added)
-		{
-			set_config_count('upload_dir_size', $space_taken, true);
-			set_config_count('num_files', $files_added, true);
-		}
+		submit_attachments($data['attachment_data'], $data['msg_id'], 0, $data['from_user_id'], true);
 	}
 
 	// Delete draft if post was loaded...
