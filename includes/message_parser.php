@@ -372,14 +372,11 @@ class bbcode_firstpass extends bbcode
 	*/
 	function bbcode_img($in)
 	{
-		global $user, $config;
-
 		if (!$this->check_bbcode('img', $in))
 		{
 			return $in;
 		}
 
-		$error = false;
 		$in = $this->fix_url($in);
 
 		// Checking urls
@@ -389,34 +386,7 @@ class bbcode_firstpass extends bbcode
 			return '[img]' . $in . '[/img]';
 		}
 
-		$full = $this->to_absolute_url($in);
-
-		if ($config['max_' . $this->mode . '_img_height'] || $config['max_' . $this->mode . '_img_width'])
-		{
-			$stats = @getimagesize(htmlspecialchars_decode($full));
-
-			if ($stats === false)
-			{
-				$error = true;
-				$this->warn_msg[] = $user->lang['UNABLE_GET_IMAGE_SIZE'];
-			}
-			else
-			{
-				if ($config['max_' . $this->mode . '_img_height'] && $config['max_' . $this->mode . '_img_height'] < $stats[1])
-				{
-					$error = true;
-					$this->warn_msg[] = sprintf($user->lang['MAX_IMG_HEIGHT_EXCEEDED'], $config['max_' . $this->mode . '_img_height']);
-				}
-
-				if ($config['max_' . $this->mode . '_img_width'] && $config['max_' . $this->mode . '_img_width'] < $stats[0])
-				{
-					$error = true;
-					$this->warn_msg[] = sprintf($user->lang['MAX_IMG_WIDTH_EXCEEDED'], $config['max_' . $this->mode . '_img_width']);
-				}
-			}
-		}
-
-		if ($error || $this->path_in_domain($full))
+		if ($this->path_in_domain($this->to_absolute_url($in)))
 		{
 			return '[img]' . $in . '[/img]';
 		}
@@ -429,15 +399,12 @@ class bbcode_firstpass extends bbcode
 	*/
 	function bbcode_flash($width, $height, $in)
 	{
-		global $user, $config;
-
 		if (!$this->check_bbcode('flash', $in))
 		{
 			return $in;
 		}
 
 		$in = trim($in);
-		$error = false;
 
 		// Do not allow 0-sizes generally being entered
 		if ($width <= 0 || $height <= 0)
@@ -454,23 +421,7 @@ class bbcode_firstpass extends bbcode
 			return '[flash=' . $width . ',' . $height . ']' . $in . '[/flash]';
 		}
 
-		// Apply the same size checks on flash files as on images
-		if ($config['max_' . $this->mode . '_img_height'] || $config['max_' . $this->mode . '_img_width'])
-		{
-			if ($config['max_' . $this->mode . '_img_height'] && $config['max_' . $this->mode . '_img_height'] < $height)
-			{
-				$error = true;
-				$this->warn_msg[] = sprintf($user->lang['MAX_FLASH_HEIGHT_EXCEEDED'], $config['max_' . $this->mode . '_img_height']);
-			}
-
-			if ($config['max_' . $this->mode . '_img_width'] && $config['max_' . $this->mode . '_img_width'] < $width)
-			{
-				$error = true;
-				$this->warn_msg[] = sprintf($user->lang['MAX_FLASH_WIDTH_EXCEEDED'], $config['max_' . $this->mode . '_img_width']);
-			}
-		}
-
-		if ($error || $this->path_in_domain($in))
+		if ($this->path_in_domain($in))
 		{
 			return '[flash=' . $width . ',' . $height . ']' . $in . '[/flash]';
 		}
@@ -1190,7 +1141,7 @@ class parse_message extends bbcode_firstpass
 
 		$this->mode = $mode;
 
-		foreach (['chars', 'smilies', 'urls', 'imgs', 'font_size', 'img_height', 'img_width'] as $key)
+		foreach (['chars', 'smilies', 'urls', 'imgs', 'font_size'] as $key)
 		{
 			if (!isset($config['max_' . $mode . '_' . $key]))
 			{

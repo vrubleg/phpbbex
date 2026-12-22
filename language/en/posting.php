@@ -114,10 +114,6 @@ $lang = array_merge($lang, [
 
 	'MIN_FONT_SIZE_EXCEEDED'    => 'You may only use fonts down to size %1$d.',
 	'MAX_FONT_SIZE_EXCEEDED'    => 'You may only use fonts up to size %1$d.',
-	'MAX_FLASH_HEIGHT_EXCEEDED' => 'Your flash files may only be up to %1$d pixels high.',
-	'MAX_FLASH_WIDTH_EXCEEDED'  => 'Your flash files may only be up to %1$d pixels wide.',
-	'MAX_IMG_HEIGHT_EXCEEDED'   => 'Your images may only be up to %1$d pixels high.',
-	'MAX_IMG_WIDTH_EXCEEDED'    => 'Your images may only be up to %1$d pixels wide.',
 
 	'MESSAGE_BODY_EXPLAIN'      => 'Enter your message here, it may contain no more than <strong>%d</strong> characters.',
 	'MESSAGE_DELETED'           => 'This message has been deleted successfully.',

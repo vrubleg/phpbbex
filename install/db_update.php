@@ -682,6 +682,10 @@ if (version_compare($config['phpbbex_version'], '1.10.0', '<='))
 		'fulltext_native_min_chars',
 		'allow_mass_pm',
 		'load_db_lastread',
+		'max_post_img_height',
+		'max_post_img_width',
+		'max_sig_img_height',
+		'max_sig_img_width',
 	]);
 
 	// New defaults.
