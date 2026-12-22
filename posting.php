@@ -315,7 +315,7 @@ else
 
 $post_data['post_edit_locked']  = (isset($post_data['post_edit_locked'])) ? (int) $post_data['post_edit_locked'] : 0;
 $post_data['topic_time_limit']  = (isset($post_data['topic_time_limit'])) ? (($post_data['topic_time_limit']) ? (int) $post_data['topic_time_limit'] / 86400 : (int) $post_data['topic_time_limit']) : 0;
-$post_data['poll_length']       = (!empty($post_data['poll_length'])) ? (int) $post_data['poll_length'] / 86400 : 0;
+$post_data['poll_length']       = (int) ($post_data['poll_length'] ?? 0);
 $post_data['poll_start']        = (!empty($post_data['poll_start'])) ? (int) $post_data['poll_start'] : 0;
 $post_data['icon_id']           = (!isset($post_data['icon_id']) || in_array($mode, ['quote', 'reply']) || ($mode == 'edit' && $post_id != $post_data['topic_first_post_id'] && empty($post_data['post_subject']))) ? 0 : (int) $post_data['icon_id'];
 $post_data['poll_options']      = [];
@@ -746,7 +746,7 @@ if ($submit || $preview || $refresh)
 	else
 	{
 		$post_data['poll_title']        = utf8_normalize_nfc(request_var('poll_title', '', true));
-		$post_data['poll_length']       = request_var('poll_length', 0);
+		$post_data['poll_length']       = request_var('poll_length', 0) * 86400;
 		$post_data['poll_option_text']  = utf8_normalize_nfc(request_var('poll_option_text', '', true));
 		$post_data['poll_max_options']  = request_var('poll_max_options', 1);
 		$post_data['poll_vote_change']  = ($auth->acl_get('f_votechg', $forum_id) && $auth->acl_get('f_vote', $forum_id) && isset($_POST['poll_vote_change'])) ? 1 : 0;
@@ -1106,9 +1106,7 @@ if ($submit || $preview || $refresh)
 			$captcha->reset();
 		}
 
-		// Check the permissions for post approval.
-		// Moderators must go through post approval like ordinary users.
-		if ((!$auth->acl_get('f_noapprove', $data['forum_id']) && empty($data['force_approved_state'])) || (isset($data['force_approved_state']) && !$data['force_approved_state']))
+		if (!$auth->acl_get('f_noapprove', $data['forum_id']))
 		{
 			meta_refresh(10, $redirect_url);
 			$message = ($mode == 'edit') ? $user->lang['POST_EDITED_MOD'] : $user->lang['POST_STORED_MOD'];
@@ -1166,7 +1164,7 @@ if (!sizeof($error) && $preview)
 
 		if ($post_data['poll_length'])
 		{
-			$poll_end = ($post_data['poll_length'] * 86400) + ($post_data['poll_start'] ?: time());
+			$poll_end = ($post_data['poll_start'] ?: time()) + $post_data['poll_length'];
 		}
 
 		$template->assign_vars([
@@ -1482,7 +1480,7 @@ if (($mode == 'post' || ($mode == 'edit' && $post_id == $post_data['topic_first_
 		'POLL_TITLE'            => $post_data['poll_title'] ?? '',
 		'POLL_OPTIONS'          => (!empty($post_data['poll_options'])) ? implode("\n", $post_data['poll_options']) : '',
 		'POLL_MAX_OPTIONS'      => (isset($post_data['poll_max_options'])) ? (int) $post_data['poll_max_options'] : 1,
-		'POLL_LENGTH'           => $post_data['poll_length'],
+		'POLL_LENGTH'           => (int) ceil($post_data['poll_length'] / 86400),
 	]);
 }
 

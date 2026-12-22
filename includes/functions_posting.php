@@ -1635,12 +1635,11 @@ function prepare_post_merge(&$data, $subject, $current_time)
 }
 
 /**
-* Submit Post
-* @todo Split up and create lightweight, simple API for this.
+* Save a topic, reply, merged reply or edit.
 */
-function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $update_message = true, $update_search_index = true)
+function submit_post($mode, $subject, $username, $topic_type, $poll, &$data, $update_message = true, $update_search_index = true)
 {
-	global $db, $auth, $user, $config, $template;
+	global $db, $auth, $user, $config;
 
 	if ($mode == 'edit')
 	{
@@ -1649,7 +1648,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 	else if ($mode == 'post' || $mode == 'reply')
 	{
 		$post_mode = $mode;
-		$update_message = true;
 	}
 	else
 	{
@@ -1658,49 +1656,15 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 
 	$current_time = time();
 
-	// First of all make sure the subject and topic title are having the correct length.
-	// To achieve this without cutting off between special chars we convert to an array and then count the elements.
 	$subject = truncate_string($subject, 90);
 	$data['topic_title'] = truncate_string($data['topic_title'], 90);
 
-	// Collect some basic information about which tables and which rows to update/insert
-	$sql_data = $topic_row = [];
+	$sql_data = [];
 	$poster_id = ($mode == 'edit') ? $data['poster_id'] : (int) $user->data['user_id'];
 
-	// Retrieve some additional information if not present
-	if ($mode == 'edit' && (!isset($data['post_approved']) || !isset($data['topic_approved']) || $data['post_approved'] === false || $data['topic_approved'] === false))
-	{
-		$sql = 'SELECT p.post_approved, t.topic_type, t.topic_replies, t.topic_replies_real, t.topic_approved
-			FROM ' . TOPICS_TABLE . ' t, ' . POSTS_TABLE . ' p
-			WHERE t.topic_id = p.topic_id
-				AND p.post_id = ' . $data['post_id'];
-		$result = $db->sql_query($sql);
-		$topic_row = $db->sql_fetchrow($result);
-		$db->sql_freeresult($result);
+	// Moderators follow the same approval rules as other users.
+	$post_approval = (int) $auth->acl_get('f_noapprove', $data['forum_id']);
 
-		$data['topic_approved'] = $topic_row['topic_approved'];
-		$data['post_approved'] = $topic_row['post_approved'];
-	}
-
-	// This variable indicates if the user is able to post or put into the queue - it is used later for all code decisions regarding approval
-	// The variable name should be $post_approved, because it indicates if the post is approved or not
-	$post_approval = 1;
-
-	// Check the permissions for post approval.
-	// Moderators must go through post approval like ordinary users.
-	if (!$auth->acl_get('f_noapprove', $data['forum_id']))
-	{
-		// Post not approved, but in queue
-		$post_approval = 0;
-	}
-
-	// Mods are able to force approved/unapproved posts. True means the post is approved, false the post is unapproved
-	if (isset($data['force_approved_state']))
-	{
-		$post_approval = ($data['force_approved_state']) ? 1 : 0;
-	}
-
-	// Start the transaction here
 	$db->sql_transaction('begin');
 
 	if ($post_mode == 'reply' && $post_approval && isset($data['merge_text']) && prepare_post_merge($data, $subject, $current_time))
@@ -1709,7 +1673,10 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		$subject = $data['post_subject'];
 	}
 
-	// Collect Information
+	$is_new_post = ($post_mode == 'post' || $post_mode == 'reply');
+	$is_editing_last_post = ($post_mode == 'edit_last_post' || $post_mode == 'edit_topic' || ($post_mode == 'edit_first_post' && !$data['topic_replies']));
+
+	// Prepare the post fields.
 	switch ($post_mode)
 	{
 		case 'merge':
@@ -1724,6 +1691,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 
 		case 'post':
 		case 'reply':
+			$count_post = $auth->acl_get('f_postcount', $data['forum_id']);
 			$sql_data[POSTS_TABLE]['sql'] = [
 				'forum_id'          => $data['forum_id'],
 				'poster_id'         => (int) $user->data['user_id'],
@@ -1742,7 +1710,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				'post_attachment'   => (!empty($data['attachment_data'])) ? 1 : 0,
 				'bbcode_bitfield'   => $data['bbcode_bitfield'],
 				'bbcode_uid'        => $data['bbcode_uid'],
-				'post_postcount'    => ($auth->acl_get('f_postcount', $data['forum_id'])) ? 1 : 0,
+				'post_postcount'    => (int) $count_post,
 				'post_edit_locked'  => $data['post_edit_locked']
 			];
 		break;
@@ -1753,46 +1721,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		case 'edit_last_post':
 		case 'edit_topic':
 
-			// If edit reason is given always display edit info
-
-			// If editing last post then display no edit info
-			// If m_edit permission then display no edit info
-			// If normal edit display edit info
-
-			// Display edit info if edit reason given or user is editing his post, which is not the last within the topic.
-			if (!empty($data['post_edit_reason']) || (!$auth->acl_get('m_edit', $data['forum_id']) && ($post_mode == 'edit' || $post_mode == 'edit_first_post')))
-			{
-				$data['post_edit_reason']       = truncate_string($data['post_edit_reason'], 255, 255, false);
-
-				$sql_data[POSTS_TABLE]['sql']   = [
-					'post_edit_time'    => $current_time,
-					'post_edit_reason'  => $data['post_edit_reason'],
-					'post_edit_user'    => (int) $data['post_edit_user'],
-				];
-
-				$sql_data[POSTS_TABLE]['stat'][] = 'post_edit_count = post_edit_count + 1';
-			}
-			else if (empty($data['post_edit_reason']) && $auth->acl_get('m_edit', $data['forum_id']))
-			{
-				$sql_data[POSTS_TABLE]['sql'] = [
-					'post_edit_reason'  => '',
-				];
-			}
-
-			// If the person editing this post is different to the one having posted then we will add a log entry stating the edit
-			// Could be simplified by only adding to the log if the edit is not tracked - but this may confuse admins/mods
-			if ($user->data['user_id'] != $poster_id)
-			{
-				$log_subject = $subject ?: $data['topic_title'];
-				add_log('mod', $data['forum_id'], $data['topic_id'], 'LOG_POST_EDITED', $log_subject, (!empty($username)) ? $username : $user->lang['GUEST']);
-			}
-
-			if (!isset($sql_data[POSTS_TABLE]['sql']))
-			{
-				$sql_data[POSTS_TABLE]['sql'] = [];
-			}
-
-			$sql_data[POSTS_TABLE]['sql'] = array_merge($sql_data[POSTS_TABLE]['sql'], [
+			$sql_data[POSTS_TABLE]['sql'] = [
 				'forum_id'          => $data['forum_id'],
 				'poster_id'         => $data['poster_id'],
 				'icon_id'           => $data['icon_id'],
@@ -1806,21 +1735,45 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				'post_attachment'   => (!empty($data['attachment_data'])) ? 1 : 0,
 				'bbcode_bitfield'   => $data['bbcode_bitfield'],
 				'bbcode_uid'        => $data['bbcode_uid'],
-				'post_edit_locked'  => $data['post_edit_locked']]
-			);
+				'post_edit_locked'  => $data['post_edit_locked'],
+			];
 
 			if ($update_message)
 			{
 				$sql_data[POSTS_TABLE]['sql']['post_text'] = $data['message'];
 			}
 
+			// Always record an explicit edit reason. Otherwise, track non-moderator edits to earlier posts.
+			if (!empty($data['post_edit_reason']) || (!$auth->acl_get('m_edit', $data['forum_id']) && ($post_mode == 'edit' || $post_mode == 'edit_first_post')))
+			{
+				$data['post_edit_reason'] = truncate_string($data['post_edit_reason'], 255, 255, false);
+
+				$sql_data[POSTS_TABLE]['sql'] += [
+					'post_edit_time'    => $current_time,
+					'post_edit_reason'  => $data['post_edit_reason'],
+					'post_edit_user'    => (int) $data['post_edit_user'],
+				];
+
+				$sql_data[POSTS_TABLE]['stat'][] = 'post_edit_count = post_edit_count + 1';
+			}
+			else if ($auth->acl_get('m_edit', $data['forum_id']))
+			{
+				$sql_data[POSTS_TABLE]['sql']['post_edit_reason'] = '';
+			}
+
+			// Log edits to another user's post.
+			if ($user->data['user_id'] != $poster_id)
+			{
+				$log_subject = $subject ?: $data['topic_title'];
+				add_log('mod', $data['forum_id'], $data['topic_id'], 'LOG_POST_EDITED', $log_subject, (!empty($username)) ? $username : $user->lang['GUEST']);
+			}
+
 		break;
 	}
 
 	$post_approved = ($post_mode == 'merge') ? 1 : $sql_data[POSTS_TABLE]['sql']['post_approved'];
-	$topic_row = [];
 
-	// And the topic ladies and gentlemen
+	// Prepare topic fields and counter updates.
 	switch ($post_mode)
 	{
 		case 'post':
@@ -1839,38 +1792,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				'topic_priority'            => ($topic_type != POST_NORMAL && isset($data['topic_priority'])) ? intval($data['topic_priority']) : 0,
 				'topic_attachment'          => (!empty($data['attachment_data'])) ? 1 : 0,
 			];
-
-			if (isset($poll['poll_options']) && !empty($poll['poll_options']))
-			{
-				$poll_start = $poll['poll_start'] ?: $current_time;
-				$poll_length = $poll['poll_length'] * 86400;
-				if ($poll_length < 0)
-				{
-					$poll_start = $poll_start + $poll_length;
-					if ($poll_start < 0)
-					{
-						$poll_start = 0;
-					}
-					$poll_length = 1;
-				}
-
-				$sql_data[TOPICS_TABLE]['sql'] = array_merge($sql_data[TOPICS_TABLE]['sql'], [
-					'poll_title'        => $poll['poll_title'],
-					'poll_start'        => $poll_start,
-					'poll_max_options'  => $poll['poll_max_options'],
-					'poll_length'       => $poll_length,
-					'poll_vote_change'  => $poll['poll_vote_change'],
-					'poll_show_voters'  => $poll['poll_show_voters']]
-				);
-			}
-
-			$sql_data[USERS_TABLE]['stat'][] = "user_lastpost_time = {$current_time}" . (($auth->acl_get('f_postcount', $data['forum_id']) && $post_approval) ? ', user_posts = user_posts + 1, user_topics = user_topics + 1' : '');
-
-			if ($post_approval)
-			{
-				$sql_data[FORUMS_TABLE]['stat'][] = 'forum_posts = forum_posts + 1';
-			}
-			$sql_data[FORUMS_TABLE]['stat'][] = 'forum_topics_real = forum_topics_real + 1' . (($post_approval) ? ', forum_topics = forum_topics + 1' : '');
 		break;
 
 		case 'merge':
@@ -1887,32 +1808,10 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				topic_bumper = 0' .
 				(($post_approval) ? ', topic_replies = topic_replies + 1' : '') .
 				((!empty($data['attachment_data']) || (isset($data['topic_attachment']) && $data['topic_attachment'])) ? ', topic_attachment = 1' : '');
-
-			$sql_data[USERS_TABLE]['stat'][] = "user_lastpost_time = {$current_time}" . (($auth->acl_get('f_postcount', $data['forum_id']) && $post_approval) ? ', user_posts = user_posts + 1' : '');
-
-			if ($post_approval)
-			{
-				$sql_data[FORUMS_TABLE]['stat'][] = 'forum_posts = forum_posts + 1';
-			}
 		break;
 
 		case 'edit_topic':
 		case 'edit_first_post':
-			if (isset($poll['poll_options']))
-			{
-				$poll_start = ($poll['poll_start'] || empty($poll['poll_options'])) ? $poll['poll_start'] : $current_time;
-				$poll_length = $poll['poll_length'] * 86400;
-				if ($poll_length < 0)
-				{
-					$poll_start = $poll_start + $poll_length;
-					if ($poll_start < 0)
-					{
-						$poll_start = 0;
-					}
-					$poll_length = 1;
-				}
-			}
-
 			$sql_data[TOPICS_TABLE]['sql'] = [
 				'forum_id'                  => $data['forum_id'],
 				'icon_id'                   => $data['icon_id'],
@@ -1922,40 +1821,22 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				'topic_type'                => $topic_type,
 				'topic_time_limit'          => ($topic_type != POST_NORMAL) ? ($data['topic_time_limit'] * 86400) : 0,
 				'topic_priority'            => ($topic_type != POST_NORMAL && isset($data['topic_priority'])) ? intval($data['topic_priority']) : 0,
-				'poll_title'                => (isset($poll['poll_options'])) ? $poll['poll_title'] : '',
-				'poll_start'                => (isset($poll['poll_options'])) ? $poll_start : 0,
-				'poll_max_options'          => (isset($poll['poll_options'])) ? $poll['poll_max_options'] : 1,
-				'poll_length'               => (isset($poll['poll_options'])) ? $poll_length : 0,
-				'poll_vote_change'          => $poll['poll_vote_change'] ?? 0,
-				'poll_show_voters'          => $poll['poll_show_voters'] ?? 0,
 				'topic_last_view_time'      => $current_time,
 
 				'topic_attachment'          => (!empty($data['attachment_data'])) ? 1 : ($data['topic_attachment'] ?? 0),
 			];
 
-			// Correctly set back the topic replies and forum posts... only if the topic was approved before and now gets disapproved
+			// Remove the entire topic from the approved counts when its first post loses approval.
 			if (!$post_approval && $data['topic_approved'])
 			{
-				// Do we need to grab some topic informations?
-				if (!sizeof($topic_row))
-				{
-					$sql = 'SELECT topic_type, topic_replies, topic_replies_real, topic_approved
-						FROM ' . TOPICS_TABLE . '
-						WHERE topic_id = ' . $data['topic_id'];
-					$result = $db->sql_query($sql);
-					$topic_row = $db->sql_fetchrow($result);
-					$db->sql_freeresult($result);
-				}
+				$topic_posts = (int) $data['topic_replies'] + 1;
 
-				// If this is the only post remaining we do not need to decrement topic_replies.
-				// Also do not decrement if first post - then the topic_replies will not be adjusted if approving the topic again.
-
-				// If this is an edited topic or the first post the topic gets completely disapproved later on...
+				// Keep the reply count so the topic can be approved again.
 				$sql_data[FORUMS_TABLE]['stat'][] = 'forum_topics = forum_topics - 1';
-				$sql_data[FORUMS_TABLE]['stat'][] = 'forum_posts = forum_posts - ' . ($topic_row['topic_replies'] + 1);
+				$sql_data[FORUMS_TABLE]['stat'][] = 'forum_posts = forum_posts - ' . $topic_posts;
 
 				set_config_count('num_topics', -1, true);
-				set_config_count('num_posts', ($topic_row['topic_replies'] + 1) * (-1), true);
+				set_config_count('num_posts', -$topic_posts, true);
 
 				// Only decrement this post, since this is the one non-approved now
 				if ($auth->acl_get('f_postcount', $data['forum_id']))
@@ -1969,7 +1850,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		case 'edit':
 		case 'edit_last_post':
 
-			// Correctly set back the topic replies and forum posts... but only if the post was approved before.
 			if (!$post_approval && $data['post_approved'])
 			{
 				$sql_data[TOPICS_TABLE]['stat'][] = 'topic_replies = topic_replies - 1, topic_last_view_time = ' . $current_time;
@@ -1986,6 +1866,32 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		break;
 	}
 
+	// Editing the first post also covers removing an existing poll.
+	if (($post_mode == 'post' && !empty($poll['poll_options'])) || $post_mode == 'edit_topic' || $post_mode == 'edit_first_post')
+	{
+		$poll_start = $poll['poll_start'] ?? 0;
+		if (!$poll_start && !empty($poll['poll_options']))
+		{
+			$poll_start = $current_time;
+		}
+
+		$poll_length = $poll['poll_length'] ?? 0;
+		if ($poll_length < 0)
+		{
+			$poll_start = max(0, $poll_start + $poll_length);
+			$poll_length = 1;
+		}
+
+		$sql_data[TOPICS_TABLE]['sql'] += [
+			'poll_title'        => $poll['poll_title'] ?? '',
+			'poll_start'        => $poll_start,
+			'poll_max_options'  => $poll['poll_max_options'] ?? 1,
+			'poll_length'       => $poll_length,
+			'poll_vote_change'  => $poll['poll_vote_change'] ?? 0,
+			'poll_show_voters'  => $poll['poll_show_voters'] ?? 0,
+		];
+	}
+
 	// Submit new topic
 	if ($post_mode == 'post')
 	{
@@ -1994,22 +1900,14 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		$db->sql_query($sql);
 
 		$data['topic_id'] = $db->sql_nextid();
-
-		$sql_data[POSTS_TABLE]['sql'] = array_merge($sql_data[POSTS_TABLE]['sql'], [
-			'topic_id' => $data['topic_id']]
-		);
 		unset($sql_data[TOPICS_TABLE]['sql']);
 	}
 
 	// Submit new post
-	if ($post_mode == 'post' || $post_mode == 'reply')
+	if ($is_new_post)
 	{
-		if ($post_mode == 'reply')
-		{
-			$sql_data[POSTS_TABLE]['sql'] = array_merge($sql_data[POSTS_TABLE]['sql'], [
-				'topic_id' => $data['topic_id']]
-			);
-		}
+		$sql_data[USERS_TABLE]['stat'][] = "user_lastpost_time = {$current_time}";
+		$sql_data[POSTS_TABLE]['sql']['topic_id'] = $data['topic_id'];
 
 		$sql = 'INSERT INTO ' . POSTS_TABLE . ' ' . $db->sql_build_array('INSERT', $sql_data[POSTS_TABLE]['sql']);
 		$db->sql_query($sql);
@@ -2017,6 +1915,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 
 		if ($post_mode == 'post')
 		{
+			$sql_data[FORUMS_TABLE]['stat'][] = 'forum_topics_real = forum_topics_real + 1';
 			$sql_data[TOPICS_TABLE]['sql'] = [
 				'topic_first_post_id'       => $data['post_id'],
 				'topic_last_post_id'        => $data['post_id'],
@@ -2049,7 +1948,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		$db->sql_query($sql);
 	}
 
-	// Update Poll Tables
+	// Update poll options and votes.
 	if (isset($poll['poll_options']))
 	{
 		$cur_poll_options = [];
@@ -2062,7 +1961,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				ORDER BY poll_option_id';
 			$result = $db->sql_query($sql);
 
-			$cur_poll_options = [];
 			while ($row = $db->sql_fetchrow($result))
 			{
 				$cur_poll_options[] = $row;
@@ -2078,7 +1976,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			{
 				if (empty($cur_poll_options[$i]))
 				{
-					// If we add options we need to put them to the end to be able to preserve votes...
+					// Append new options so existing votes stay linked to their options.
 					$sql_insert_ary[] = [
 						'poll_option_id'    => (int) sizeof($cur_poll_options) + 1 + sizeof($sql_insert_ary),
 						'topic_id'          => (int) $data['topic_id'],
@@ -2110,7 +2008,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			$db->sql_query($sql);
 		}
 
-		// We would need to reset votes
 		if ($mode == 'edit' && !empty($poll['poll_reset']))
 		{
 			$db->sql_query('DELETE FROM ' . POLL_VOTES_TABLE . ' WHERE topic_id = ' . $data['topic_id']);
@@ -2156,7 +2053,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 
 			if (!$attach_row['is_orphan'])
 			{
-				// update entry in db if attachment already stored in db and filespace
 				$sql = 'UPDATE ' . ATTACHMENTS_TABLE . "
 					SET attach_comment = '" . $db->sql_escape($attach_row['attach_comment']) . "'
 					WHERE attach_id = " . (int) $attach_row['attach_id'] . '
@@ -2167,7 +2063,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			}
 			else
 			{
-				// insert attachment into db
+				// Associate the uploaded file with this post.
 				if (!@file_exists(PHPBB_ROOT_PATH . UPLOADS_PATH . '/' . utf8_basename($orphan_rows[$attach_row['attach_id']]['physical_filename'])))
 				{
 					continue;
@@ -2200,18 +2096,10 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		}
 	}
 
-	// we need to update the last forum information
-	// only applicable if the topic is not global and it is approved
-	// we also check to make sure we are not dealing with globaling the latest topic (pretty rare but still needs to be checked)
+	// Update the last post shown for the forum.
 	if ($post_approved || !$data['post_approved'])
 	{
-		// the last post makes us update the forum table. This can happen if...
-		// We make a new topic
-		// We reply to a topic
-		// We edit the last post in a topic and this post is the latest in the forum (maybe)
-		// We edit the only post in the topic
-		// We edit the first post in the topic and all the other posts are not approved
-		if (($post_mode == 'post' || $post_mode == 'reply' || $post_mode == 'merge') && $post_approved)
+		if (($is_new_post || $post_mode == 'merge') && $post_approved)
 		{
 			$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_id = ' . $data['post_id'];
 			$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_post_subject = '" . $db->sql_escape($subject) . "'";
@@ -2220,10 +2108,9 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_poster_name = '" . $db->sql_escape((!$user->data['is_registered'] && $username) ? $username : (($user->data['user_id'] != ANONYMOUS) ? $user->data['username'] : '')) . "'";
 			$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_poster_colour = '" . $db->sql_escape($user->data['user_colour']) . "'";
 		}
-		else if ($post_mode == 'edit_last_post' || $post_mode == 'edit_topic' || ($post_mode == 'edit_first_post' && !$data['topic_replies']))
+		else if ($is_editing_last_post)
 		{
-			// this does not _necessarily_ mean that we must update the info again,
-			// it just means that we might have to
+			// Editing the last post in a topic may also affect the forum's last post.
 			$sql = 'SELECT forum_last_post_id, forum_last_post_subject
 				FROM ' . FORUMS_TABLE . '
 				WHERE forum_id = ' . (int) $data['forum_id'];
@@ -2231,19 +2118,15 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			$row = $db->sql_fetchrow($result);
 			$db->sql_freeresult($result);
 
-			// this post is the latest post in the forum, better update
 			if ($row['forum_last_post_id'] == $data['post_id'])
 			{
-				// If post approved and subject changed, or poster is anonymous, we need to update the forum_last* rows
 				if ($post_approved && ($row['forum_last_post_subject'] !== $subject || $data['poster_id'] == ANONYMOUS))
 				{
-					// the post's subject changed
 					if ($row['forum_last_post_subject'] !== $subject)
 					{
 						$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_subject = \'' . $db->sql_escape($subject) . '\'';
 					}
 
-					// Update the user name if poster is anonymous... just in case an admin changed it
 					if ($data['poster_id'] == ANONYMOUS)
 					{
 						$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_poster_name = '" . $db->sql_escape($username) . "'";
@@ -2251,7 +2134,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 				}
 				else if ($data['post_approved'] !== $post_approved)
 				{
-					// we need a fresh change of socks, everything has become invalidated
+					// Find the latest approved topic in the forum.
 					$sql = 'SELECT MAX(topic_last_post_id) as last_post_id
 						FROM ' . TOPICS_TABLE . '
 						WHERE forum_id = ' . (int) $data['forum_id'] . '
@@ -2260,7 +2143,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 					$row = $db->sql_fetchrow($result);
 					$db->sql_freeresult($result);
 
-					// any posts left in this forum?
 					if (!empty($row['last_post_id']))
 					{
 						$sql = 'SELECT p.post_id, p.post_subject, p.post_time, p.poster_id, p.post_username, u.user_id, u.username, u.user_colour
@@ -2271,7 +2153,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 						$row = $db->sql_fetchrow($result);
 						$db->sql_freeresult($result);
 
-						// salvation, a post is found! jam it into the forums table
 						$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_id = ' . (int) $row['post_id'];
 						$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_post_subject = '" . $db->sql_escape($row['post_subject']) . "'";
 						$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_time = ' . (int) $row['post_time'];
@@ -2281,7 +2162,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 					}
 					else
 					{
-						// just our luck, the last topic in the forum has just been turned unapproved...
 						$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_id = 0';
 						$sql_data[FORUMS_TABLE]['stat'][] = "forum_last_post_subject = ''";
 						$sql_data[FORUMS_TABLE]['stat'][] = 'forum_last_post_time = 0';
@@ -2294,11 +2174,9 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		}
 	}
 
-	// topic sync time!
-	// simply, we update if it is a reply or the last post is edited
+	// Update the last post shown for the topic.
 	if ($post_approved)
 	{
-		// reply requires the whole thing
 		if ($post_mode == 'reply' || $post_mode == 'merge')
 		{
 			$sql_data[TOPICS_TABLE]['stat'][] = 'topic_last_post_id = ' . (int) $data['post_id'];
@@ -2308,21 +2186,19 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			$sql_data[TOPICS_TABLE]['stat'][] = "topic_last_post_subject = '" . $db->sql_escape($subject) . "'";
 			$sql_data[TOPICS_TABLE]['stat'][] = 'topic_last_post_time = ' . (int) $current_time;
 		}
-		else if ($post_mode == 'edit_last_post' || $post_mode == 'edit_topic' || ($post_mode == 'edit_first_post' && !$data['topic_replies']))
+		else if ($is_editing_last_post)
 		{
-			// only the subject can be changed from edit
 			$sql_data[TOPICS_TABLE]['stat'][] = "topic_last_post_subject = '" . $db->sql_escape($subject) . "'";
 
-			// Maybe not only the subject, but also changing anonymous usernames. ;)
 			if ($data['poster_id'] == ANONYMOUS)
 			{
 				$sql_data[TOPICS_TABLE]['stat'][] = "topic_last_poster_name = '" . $db->sql_escape($username) . "'";
 			}
 		}
 	}
-	else if (!$data['post_approved'] && ($post_mode == 'edit_last_post' || $post_mode == 'edit_topic' || ($post_mode == 'edit_first_post' && !$data['topic_replies'])))
+	else if (!$data['post_approved'] && $is_editing_last_post)
 	{
-		// like having the rug pulled from under us
+		// Find the latest approved post in the topic.
 		$sql = 'SELECT MAX(post_id) as last_post_id
 			FROM ' . POSTS_TABLE . '
 			WHERE topic_id = ' . (int) $data['topic_id'] . '
@@ -2331,7 +2207,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		$row = $db->sql_fetchrow($result);
 		$db->sql_freeresult($result);
 
-		// any posts left in this forum?
 		if (!empty($row['last_post_id']))
 		{
 			$sql = 'SELECT p.post_id, p.post_subject, p.post_time, p.poster_id, p.post_username, u.user_id, u.username, u.user_colour
@@ -2342,7 +2217,6 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 			$row = $db->sql_fetchrow($result);
 			$db->sql_freeresult($result);
 
-			// salvation, a post is found! jam it into the topics table
 			$sql_data[TOPICS_TABLE]['stat'][] = 'topic_last_post_id = ' . (int) $row['post_id'];
 			$sql_data[TOPICS_TABLE]['stat'][] = "topic_last_post_subject = '" . $db->sql_escape($row['post_subject']) . "'";
 			$sql_data[TOPICS_TABLE]['stat'][] = 'topic_last_post_time = ' . (int) $row['post_time'];
@@ -2352,22 +2226,28 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		}
 	}
 
-	// Update total post count, do not consider moderated posts/topics
-	if ($post_approval)
+	if ($is_new_post && $post_approval)
 	{
+		$sql_data[FORUMS_TABLE]['stat'][] = 'forum_posts = forum_posts + 1';
+		if ($count_post)
+		{
+			$sql_data[USERS_TABLE]['stat'][] = 'user_posts = user_posts + 1';
+		}
+
 		if ($post_mode == 'post')
 		{
-			set_config_count('num_topics', 1, true);
-			set_config_count('num_posts', 1, true);
-		}
+			$sql_data[FORUMS_TABLE]['stat'][] = 'forum_topics = forum_topics + 1';
+			if ($count_post)
+			{
+				$sql_data[USERS_TABLE]['stat'][] = 'user_topics = user_topics + 1';
+			}
 
-		if ($post_mode == 'reply')
-		{
-			set_config_count('num_posts', 1, true);
+			set_config_count('num_topics', 1, true);
 		}
+		set_config_count('num_posts', 1, true);
 	}
 
-	// Update forum stats
+	// Apply the accumulated updates for each table.
 	$where_sql = [POSTS_TABLE => 'post_id = ' . $data['post_id'], TOPICS_TABLE => 'topic_id = ' . $data['topic_id'], FORUMS_TABLE => 'forum_id = ' . $data['forum_id'], USERS_TABLE => 'user_id = ' . $poster_id];
 
 	foreach ($sql_data as $table => $update_ary)
@@ -2400,7 +2280,7 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		$search->index(($post_mode == 'merge') ? 'edit' : $mode, $data['post_id'], $data['message'], $subject, $poster_id, $data['forum_id']);
 	}
 
-	// Topic Notification, do not change if moderator is changing other users posts...
+	// Only update the subscription of the user submitting their own post.
 	if ($user->data['user_id'] == $poster_id)
 	{
 		if (!$data['notify_set'] && $data['notify'])
@@ -2418,16 +2298,12 @@ function submit_post($mode, $subject, $username, $topic_type, &$poll, &$data, $u
 		}
 	}
 
-	// Mark this topic as read
-	// We do not use post_time here, this is intended (post_time can have a date in the past if editing a message)
+	// Mark the topic read at the current time, even when editing an older post.
 	mark_read_topic($data['topic_id'], time());
 
 	// Send Notifications
 	if (($mode == 'reply' || $mode == 'post') && $post_approval)
 	{
-		// If a username was supplied or the poster is a guest, we will use the supplied username.
-		// Doing it this way we can use "...post by guest-username..." in notifications when
-		// "guest-username" is supplied or ommit the username if it is not.
 		$username = ($username !== '' || !$user->data['is_registered']) ? $username : $user->data['username'];
 		user_notification($mode, $subject, $data['topic_title'], $data['forum_name'], $data['forum_id'], $data['topic_id'], $data['post_id'], $username);
 	}
