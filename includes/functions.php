@@ -1148,7 +1148,7 @@ function mark_read_all($time = 0, $user_id = 0)
 	if (!$user_id || $user_id == ANONYMOUS) { return; }
 	$time = $time ? (int) $time : time();
 
-	$db->sql_query('DELETE FROM ' . TOPICS_TRACK_TABLE . " WHERE user_id = {$user_id}");
+	$db->sql_query('DELETE FROM ' . TOPICS_TRACK_TABLE . " WHERE user_id = {$user_id} AND mark_time <= {$time}");
 	$db->sql_query('UPDATE ' . USERS_TABLE . " SET user_mark_time = {$time} WHERE user_id = {$user_id}");
 	if ($user_id == ($user->data['user_id'] ?? 0))
 	{
@@ -1163,7 +1163,12 @@ function auto_mark_read_all()
 {
 	global $db, $config;
 
-	$sql = 'SELECT u.user_id, u.user_last_visit
+	// Topic reads can be newer than the session time, which is updated at most once a minute.
+	$sql = 'SELECT u.user_id, GREATEST(u.user_last_visit, COALESCE((
+			SELECT MAX(tt.mark_time)
+			FROM ' . TOPICS_TRACK_TABLE . ' tt
+			WHERE tt.user_id = u.user_id
+		), 0)) AS mark_time
 		FROM ' . USERS_TABLE . ' u
 		WHERE u.user_id <> ' . ANONYMOUS . '
 			AND u.user_last_visit > u.user_mark_time
@@ -1176,7 +1181,7 @@ function auto_mark_read_all()
 
 	while ($row = $db->sql_fetchrow($result))
 	{
-		mark_read_all((int) $row['user_last_visit'], (int) $row['user_id']);
+		mark_read_all((int) $row['mark_time'], (int) $row['user_id']);
 	}
 	$db->sql_freeresult($result);
 }
